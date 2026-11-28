@@ -1,0 +1,40 @@
+# Land Registry deployment manifest for the shared Cloud Run workflow
+# (aecs4u/aecs4u.github.io/.github/workflows/cloudrun-deploy.yml).
+service: land-registry-service
+runtime_service_account: land-registry-runtime@apps-aecs4u.iam.gserviceaccount.com
+public: true
+
+resources:
+  memory: 512Mi
+  cpu: "1"
+  min_instances: 0
+  max_instances: 3
+  concurrency: 80
+  timeout: 300
+  execution_environment: gen2
+  port: 8080
+
+docker:
+  token_build_args: true   # Dockerfile reads GITHUB_TOKEN as a build ARG
+
+# NON-sensitive values only; credentials go under `secrets:`.
+env:
+  ENVIRONMENT: production
+  LAND_REGISTRY_PUBLIC_BASE_URL: https://land-registry.aecs4u.com
+  STATS_POSTGRES_ENABLE: "1"
+
+# ENV_NAME: Secret Manager secret (latest version).
+secrets:
+  SECRET_KEY: LAND_REGISTRY_SECRET_KEY
+  SESSION_SECRET_KEY: LAND_REGISTRY_SESSION_SECRET_KEY
+  DATABASE_URL: LAND_REGISTRY_DATABASE_URL
+  CLERK_PUBLISHABLE_KEY: LAND_REGISTRY_CLERK_PUBLISHABLE_KEY
+  CLERK_SECRET_KEY: LAND_REGISTRY_CLERK_SECRET_KEY
+  CLERK_JWKS_URL: LAND_REGISTRY_CLERK_JWKS_URL
+  LOGFIRE_TOKEN: LAND_REGISTRY_LOGFIRE_TOKEN
+  CADASTRAL_POSTGRES_DSN: LAND_REGISTRY_CADASTRAL_POSTGRES_DSN
+
+# Liveness only. /ready is not probed here: the shared workflow shifts traffic
+# before probing, and the map source (cadastral_sales) has no cadastral-parcels
+# data yet, so /ready returns 503. Add `ready: /ready` once it is populated.
+health: /health

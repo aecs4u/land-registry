@@ -151,7 +151,7 @@ The dev server runs on **port 8000**. Panel/Bokeh dashboard runs on **port 5006*
 
 ## Operations
 
-- `GET /health` is liveness only. `GET /ready` returns 503 when the PostGIS map source is missing, unreachable, or has no usable layer; the deploy workflow keeps the current revision serving traffic unless the candidate passes readiness and map-health checks.
+- `GET /health` is liveness only. `GET /ready` returns 503 when the PostGIS map source is missing, unreachable, or has no usable layer. The shared deploy workflow only probes `/health` (it shifts traffic before probing, so `ready: /ready` stays out of `.cloudrun.yml` until the map source serves `cadastral-parcels`).
 - `GET /api/v1/map/search` returns 503 (not an empty 200) when the map source is down.
 - `/privacy`, `/terms`, `/help`, `/contact`, `/notifications` are served from `land_registry/legal_pages.py`; set `LEGAL_CONTACT_EMAIL` to show a contact address. Review the wording before relying on it as legal text.
 - Loaded map data (`_map_state`) is per browser session (`SessionScopedMapState`, max 16 live sessions); outside a request it uses a shared default.
@@ -163,7 +163,7 @@ The dev server runs on **port 8000**. Panel/Bokeh dashboard runs on **port 5006*
 - The map's PostgreSQL schemas (`geo`, `spatial`, `facts`, `serving`) are defined by the `aecs4u-domain` migration `202610041200_land_registry_map_schemas.sql`; apply it before `scripts/apply_map_sql.py`. Census sections, maritime concessions and MPS04 points come from separate source databases (foreign tables owned by aecs4u-stats).
 - Geo-entity views (`serving.geo_entity`, `serving.geo_boundary_level`, `serving.market_zone_geo`, `serving.postal_zone_geo`, `serving.cadastral_*_geo`) key each layer by country, region, province, municipality and OMI zone; they come from `202610061200_land_registry_geo_entity_views.sql`. Run `select serving.refresh_geo_entity_views();` after loading geography or zone data (pass `true` after the first refresh to avoid blocking readers).
 - `python scripts/apply_map_sql.py [--dry-run]` applies the idempotent map index/statistics SQL from `scripts/sql` in order (needs `STATS_POSTGRES_DSN`).
-- CI runs the test suite before building (`.github/workflows/deploy-cloudrun.yml`). `tests/browser` is a Playwright smoke test that skips without Chromium.
+- Deploys go through the shared Cloud Run workflow (`.github/workflows/deploy.yml` + `.cloudrun.yml`), which does not run the test suite; run `uv run pytest` before pushing. `tests/browser` is a Playwright smoke test that skips without Chromium.
 - Sign-out is `POST /auth/signout`; `GET /auth/logout` only shows a confirmation form.
 
 ## Data Flow

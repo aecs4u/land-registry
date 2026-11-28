@@ -1,0 +1,18 @@
+name: Deploy to Cloud Run
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".gitignore"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    uses: aecs4u/aecs4u.github.io/.github/workflows/cloudrun-deploy.yml@main
+    permissions:
+      contents: read
+      id-token: write
+    secrets: inherit
