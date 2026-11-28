@@ -666,6 +666,34 @@ class _MapPermissionsPolicyMiddleware:
         await self.app(scope, receive, send)
 
 
+class _TrimCspHeaderMiddleware:
+    """Strip trailing whitespace from the Content-Security-Policy header.
+
+    aecs4u-auth serialises each directive as ``f"{name} {' '.join(sources)}"``,
+    so a directive without sources (``upgrade-insecure-requests``) ends with a
+    space. h11, which uvicorn uses, rejects such a header value, and every
+    response then fails with a dropped connection.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [
+                    (key, value.rstrip()) if key.lower() == b"content-security-policy" else (key, value)
+                    for key, value in message.get("headers", [])
+                ]
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
 class _InlineEventHandlerCollector(HTMLParser):
     """Collect exact, rendered inline event-handler source strings."""
 
@@ -988,6 +1016,8 @@ app.add_middleware(LocaleMiddleware)
 # its narrow response policy after aecs4u-auth adds the global headers.
 app.add_middleware(_MapPermissionsPolicyMiddleware)
 app.add_middleware(_HtmlScriptPolicyMiddleware)
+# Outermost, so it sees the final CSP header whatever layer produced it.
+app.add_middleware(_TrimCspHeaderMiddleware)
 
 # Include HTML auth pages (login/register forms) at /auth prefix
 # These provide GET endpoints for browser-accessible pages

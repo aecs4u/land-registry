@@ -376,3 +376,13 @@ class TestMappingDataEndpoint:
         response = client.get("/api/v1/mapping-data")
         assert response.status_code == 503
         assert response.json()["detail"] == "Service temporarily unavailable"
+
+
+def test_csp_header_is_valid_for_h11_without_trailing_whitespace(client):
+    """aecs4u-auth appends a space to source-less directives; h11 rejects that."""
+    import h11
+
+    value = client.get("/health").headers["content-security-policy"]
+    assert value == value.rstrip()
+    # h11 validates header values when an event is built; this is what uvicorn does.
+    h11.Response(status_code=200, headers=[(b"content-security-policy", value.encode())])
