@@ -717,3 +717,20 @@ def test_map_search_remembers_past_searches_in_the_browser_only():
     # Opened by a click or ArrowDown, never by a programmatic focus.
     assert "$('mapSearchInput').addEventListener('focus'" not in MAP_SCRIPT
     assert ".map-search-recent-heading" in STYLES
+
+
+def test_openfreemap_vector_basemaps_are_selectable_and_allowed():
+    for option in ("positron", "bright", "liberty", "dark", "fiord", "3d"):
+        assert f'<option value="ofm-{option}">' in TEMPLATE
+        assert f'<option value="ofm-{option}">' in THEME_TEMPLATE
+        assert f"'ofm-{option}':" in MAP_SCRIPT
+    # The vector styles load from OpenFreeMap, keep the ``basemap`` id prefix
+    # that switchBasemap() filters overlays by, and use the self-hosted font.
+    assert "https://tiles.openfreemap.org/styles/" in MAP_SCRIPT
+    assert "`basemap-ofm-${" in MAP_SCRIPT
+    assert "['noto-sans-regular']" in MAP_SCRIPT
+    # The 3D option tilts the camera; the other styles drop the extrusion layer.
+    assert "pitch: 60" in MAP_SCRIPT
+    assert "layer.id === 'building-3d' && !config.buildings3d" in MAP_SCRIPT
+    # MapLibre fetches styles, tiles and sprites, so the host needs connect-src.
+    assert '"https://tiles.openfreemap.org"' in MAIN

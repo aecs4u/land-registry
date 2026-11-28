@@ -923,6 +923,8 @@ if _AUTH_AVAILABLE:
                 "https://server.arcgisonline.com",
                 "https://services.arcgisonline.com",
                 "https://tile.openstreetmap.org",
+                # OpenFreeMap vector styles, tiles, sprites and raster relief.
+                "https://tiles.openfreemap.org",
                 "https://mt1.google.com",
                 "https://cartodb-basemaps-a.global.ssl.fastly.net",
             ],

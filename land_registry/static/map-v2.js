@@ -24,6 +24,21 @@
   // One tile request per tile, labels baked in and native detail to z19; Esri
   // Light needs two requests (base + labels) and is only native to z16.
   const DEFAULT_BASEMAP = 'osm';
+  // OpenFreeMap (https://openfreemap.org) vector styles: free, no API key. Each
+  // is fetched as style JSON and re-keyed under ``basemap-ofm-`` so a basemap
+  // swap keeps the app's own overlay sources and layers. "3D" is the Liberty
+  // style with extruded buildings, shown at a tilted camera.
+  const OFM_STYLE_URL = 'https://tiles.openfreemap.org/styles/';
+  const VECTOR_BASEMAPS = {
+    'ofm-positron': { style: 'positron' },
+    'ofm-bright': { style: 'bright' },
+    'ofm-liberty': { style: 'liberty' },
+    'ofm-dark': { style: 'dark' },
+    'ofm-fiord': { style: 'fiord' },
+    'ofm-3d': { style: 'liberty', buildings3d: true, pitch: 60 },
+  };
+  const vectorStyleRequests = new Map();
+  const vectorStyleJson = new Map();
   const state = {
     map: null,
     fallbackMap: null,
@@ -621,7 +636,57 @@
     return engines;
   }
 
+  function isVectorBasemap(kind) {
+    return Object.prototype.hasOwnProperty.call(VECTOR_BASEMAPS, kind);
+  }
+
+  // Fetch (once) the OpenFreeMap style JSON behind a vector basemap id.
+  function loadVectorBasemap(kind) {
+    const name = VECTOR_BASEMAPS[kind].style;
+    if (!vectorStyleRequests.has(name)) {
+      const request = fetch(`${OFM_STYLE_URL}${name}`)
+        .then((response) => {
+          if (!response.ok) throw new Error(`OpenFreeMap style ${name}: HTTP ${response.status}`);
+          return response.json();
+        })
+        .then((json) => { vectorStyleJson.set(name, json); return json; });
+      request.catch(() => vectorStyleRequests.delete(name));
+      vectorStyleRequests.set(name, request);
+    }
+    return vectorStyleRequests.get(name);
+  }
+
+  // Build a MapLibre style for a loaded OpenFreeMap style, or null while it is
+  // still loading. Source and layer ids get the ``basemap-`` prefix that
+  // switchBasemap() uses to tell basemap content from overlays. Labels use the
+  // self-hosted Noto Sans (the only face under /static/fonts) so no third-party
+  // glyph host is involved.
+  function vectorBasemapStyle(kind) {
+    const config = VECTOR_BASEMAPS[kind];
+    const source = vectorStyleJson.get(config.style);
+    if (!source) return null;
+    const sources = {};
+    for (const [id, definition] of Object.entries(source.sources || {})) sources[`basemap-ofm-${id}`] = definition;
+    const layers = [];
+    for (const layer of source.layers || []) {
+      if (layer.id === 'building-3d' && !config.buildings3d) continue;
+      const next = { ...layer, id: `basemap-ofm-${layer.id}` };
+      if (layer.source) next.source = `basemap-ofm-${layer.source}`;
+      if (Array.isArray(layer.layout?.['text-font'])) next.layout = { ...layer.layout, 'text-font': ['noto-sans-regular'] };
+      layers.push(next);
+    }
+    return {
+      version: 8,
+      glyphs: absoluteTileUrl('/static/fonts/{fontstack}/{range}.pbf'),
+      ...(source.sprite ? { sprite: source.sprite } : {}),
+      sources,
+      layers,
+    };
+  }
+
   function basemapEngine(kind) {
+    // Vector basemaps have no raster tiles; the Leaflet fallback uses OSM.
+    if (isVectorBasemap(kind)) kind = DEFAULT_BASEMAP;
     let engines;
     try {
       engines = window.MapWorkbench?.basemapEngines(window.cartoEnabled, window.cartoApiKey);
@@ -633,6 +698,12 @@
   }
 
   function styleForBasemap(kind) {
+    // While an OpenFreeMap style is still downloading, show OSM raster;
+    // switchBasemap() swaps the vector style in once it arrives.
+    if (isVectorBasemap(kind)) {
+      const vector = vectorBasemapStyle(kind);
+      if (vector) return vector;
+    }
     const tiles = basemapEngine(kind);
     if (!tiles) throw new Error('Basemap catalog is unavailable');
     // Leaflet expands {s}; MapLibre raster sources use concrete tile URLs.
@@ -8301,6 +8372,20 @@
       return;
     }
     if (!state.map) return;
+    if (isVectorBasemap(kind) && !vectorStyleJson.has(VECTOR_BASEMAPS[kind].style)) {
+      loadVectorBasemap(kind)
+        .then(() => { if (currentBasemap() === kind) switchBasemap(kind); })
+        .catch((error) => {
+          console.warn('OpenFreeMap style unavailable; keeping the previous basemap', error);
+          mapStatus(tr('OpenFreeMap basemap unavailable'), true);
+          const selector = $('basemapEngineSelect');
+          if (selector && selector.value === kind) {
+            selector.value = DEFAULT_BASEMAP;
+            switchBasemap(DEFAULT_BASEMAP);
+          }
+        });
+      return;
+    }
     const previousStyle = state.map.getStyle();
     const basemapStyle = styleForBasemap(kind);
     // Keep live overlay data, filters and visibility in the next style.
@@ -8317,6 +8402,16 @@
       sources: { ...basemapStyle.sources, ...overlaySources },
       layers: [...basemapStyle.layers, ...overlayLayers],
     });
+    // The 3D basemap tilts the camera so the extruded buildings read; leaving
+    // it levels the camera again.
+    const pitch = VECTOR_BASEMAPS[kind]?.pitch;
+    if (pitch) {
+      state.basemap3d = true;
+      state.map.easeTo({ pitch, duration: 600 });
+    } else if (state.basemap3d) {
+      state.basemap3d = false;
+      state.map.easeTo({ pitch: 0, duration: 600 });
+    }
   }
 
   async function loadCatalog() {
@@ -8550,7 +8645,7 @@
       ? state.preferences.default_basemap
       : DEFAULT_BASEMAP;
     const currentThemeIsDark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
-    const basemap = restored.basemap || (currentThemeIsDark ? 'dark' : state.themeBasemapBase);
+    let basemap = restored.basemap || (currentThemeIsDark ? 'dark' : state.themeBasemapBase);
     if (Array.isArray(state.preferences?.default_layers)) state.defaultLayers = new Set(state.preferences.default_layers);
     if (restored.layers !== null) state.defaultLayers = new Set(restored.layers);
     applyInitialBasemap(basemap);
@@ -8560,9 +8655,22 @@
       if (last) initialView = { ...restored, center: last.center, zoom: Math.min(22, Math.max(5, last.zoom)) };
     }
     let maplibreError = null;
+    if (window.maplibregl && isVectorBasemap(basemap)) {
+      // The vector style must be in hand before the map is built.
+      try {
+        await loadVectorBasemap(basemap);
+      } catch (error) {
+        console.warn('OpenFreeMap style unavailable; starting with OpenStreetMap', error);
+        basemap = DEFAULT_BASEMAP;
+        const selector = $('basemapEngineSelect');
+        if (selector) selector.value = basemap;
+      }
+    }
     if (window.maplibregl) {
       try {
-        state.map = new maplibregl.Map({ container: 'directMap', style: styleForBasemap(basemap), center: initialView.center, zoom: initialView.zoom, maxBounds: ITALY_BOUNDS, minZoom: 5, maxZoom: 22, attributionControl: true, locale: maplibreLocale() });
+        const startPitch = VECTOR_BASEMAPS[basemap]?.pitch || 0;
+        state.basemap3d = startPitch > 0;
+        state.map = new maplibregl.Map({ container: 'directMap', style: styleForBasemap(basemap), center: initialView.center, zoom: initialView.zoom, pitch: startPitch, maxBounds: ITALY_BOUNDS, minZoom: 5, maxZoom: 22, attributionControl: true, locale: maplibreLocale() });
       } catch (error) {
         maplibreError = error;
         console.warn('MapLibre unavailable; switching to raster map fallback', error);
