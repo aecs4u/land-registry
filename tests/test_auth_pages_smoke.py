@@ -1,5 +1,7 @@
 """Sign-in and registration pages must render, whatever theme release is installed."""
 
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,6 +15,18 @@ def test_auth_pages_render(path):
     # The override links the app's own stylesheet that defines the button classes.
     assert "/static/css/auth.css" in response.text
     assert "Traceback" not in response.text
+
+
+def test_clerk_callback_is_served_with_a_script_the_policy_allows():
+    """Google sign-in returns here; without the route every Clerk sign-in ends on a 404."""
+    response = TestClient(app).get("/auth/clerk/callback?next=/map", follow_redirects=False)
+    assert response.status_code == 200
+    assert "/auth/clerk/session" in response.text
+    script_src = next(
+        d for d in response.headers["content-security-policy"].split("; ") if d.strip().startswith("script-src")
+    )
+    nonces = re.findall(r"<script[^>]*\snonce=\"([^\"]+)\"", response.text)
+    assert nonces and all(f"'nonce-{nonce}'" in script_src for nonce in nonces)
 
 
 def test_missing_theme_template_is_not_a_debug_traceback(monkeypatch):
