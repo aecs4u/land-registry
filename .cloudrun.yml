@@ -20,7 +20,7 @@ docker:
 # NON-sensitive values only; credentials go under `secrets:`.
 env:
   ENVIRONMENT: production
-  LAND_REGISTRY_PUBLIC_BASE_URL: https://land-registry.aecs4u.com
+  LAND_REGISTRY_PUBLIC_BASE_URL: https://landregistry.aecs4u.com
   STATS_POSTGRES_ENABLE: "1"
 
 # ENV_NAME: Secret Manager secret (latest version).
