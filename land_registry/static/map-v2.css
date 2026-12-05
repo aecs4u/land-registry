@@ -493,6 +493,21 @@ body.direct-map-page > .direct-map-shell { height: 100vh; flex: 0 0 100vh; }
 .parcel-section-nav button:hover { color: var(--direct-map-text); }
 .parcel-section-nav button[aria-current="true"] { background: var(--direct-map-accent-soft); color: var(--direct-map-accent); font-weight: 600; }
 .parcel-section-nav button:focus-visible { outline: 3px solid var(--direct-map-accent-ring); outline-offset: 1px; }
+.parcel-show-all-sections { align-self: flex-start; margin: 5px 10px 0; padding: 5px 10px; }
+.parcel-show-all-sections[hidden] { display: none; }
+.parcel-show-all-sections[aria-pressed="true"] { color: var(--direct-map-accent); }
+.parcel-history-rent-line { stroke: #b54708; stroke-width: 2; stroke-dasharray: 4 3; }
+.parcel-rooftop-building { margin-top: 10px; }
+.parcel-rooftop-cashflow { display: block; width: min(100%, 520px); margin: 8px 0; border: 1px solid var(--direct-map-border); border-radius: 6px; background: var(--direct-map-panel); }
+.parcel-pv-cashflow-band { fill: color-mix(in srgb, var(--direct-map-accent) 15%, transparent); }
+.parcel-pv-cashflow-low { stroke: #b54708; stroke-width: 1.7; }
+.parcel-pv-cashflow-high { stroke: #067647; stroke-width: 1.7; stroke-dasharray: 4 3; }
+.parcel-documents-shortcut { white-space: nowrap; }
+.parcel-alert-opt-in { flex-basis: 100%; display: flex; align-items: flex-start; gap: 7px; color: var(--direct-map-muted); font-size: .82rem; line-height: 1.35; }
+.parcel-alert-opt-in input { flex: 0 0 auto; margin: .15em 0 0; }
+.shortlist-last-alert { display: block; color: var(--direct-map-muted); margin-top: 3px; }
+.parcel-omi-unit-card [data-omi-unit-confirm], #parcelOmiConfirmEstimate { margin-top: 8px; }
+.parcel-omi-unit-card [data-omi-unit-confirm]:disabled, #parcelOmiConfirmEstimate:disabled { cursor: not-allowed; opacity: .55; }
 .parcel-sheet .parcel-detail-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 14px; }
 .municipality-detail-sheet .parcel-section > .parcel-section-title { margin: 0 0 8px; }
 .municipality-record-section { padding-top: 16px; padding-bottom: 16px; }
@@ -593,6 +608,22 @@ body.direct-map-page > .direct-map-shell { height: 100vh; flex: 0 0 100vh; }
 .parcel-sheet .parcel-detail-actions { margin: 0; padding: 10px 14px; border-top: 1px solid var(--direct-map-border); background: var(--direct-map-panel); }
 .parcel-sheet .parcel-adjacent-results { max-height: 26%; overflow: auto; padding: 0 14px; }
 .parcel-sheet .parcel-adjacent-results:empty { display: none; }
+
+@media print {
+  body:has(#directParcelPanel:not([hidden])) > * { visibility: hidden !important; }
+  body:has(#directParcelPanel:not([hidden])) #directParcelPanel,
+  body:has(#directParcelPanel:not([hidden])) #directParcelPanel * { visibility: visible !important; }
+  body:has(#directParcelPanel:not([hidden])) #directParcelPanel {
+    position: static !important; inset: auto !important; width: auto !important; height: auto !important;
+    max-height: none !important; overflow: visible !important; box-shadow: none !important; border: 0 !important;
+  }
+  body:has(#directParcelPanel:not([hidden])) #directParcelPanel .parcel-detail-content { overflow: visible !important; }
+  body:has(#directParcelPanel:not([hidden])) #directParcelPanel .parcel-section { break-inside: avoid; }
+  body:has(#directParcelPanel:not([hidden])) #directParcelPanel .parcel-section:not([open]) > :not(summary) { display: block !important; }
+  body:has(#directParcelPanel:not([hidden])) #parcelShowAllSections,
+  body:has(#directParcelPanel:not([hidden])) .parcel-sheet-header-actions,
+  body:has(#directParcelPanel:not([hidden])) .parcel-detail-actions { display: none !important; }
+}
 
 .parcel-section { padding: 13px 0; border-bottom: 1px solid var(--direct-map-border); scroll-margin-top: 4px; }
 .parcel-section:last-child { border-bottom: 0; }

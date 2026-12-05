@@ -438,6 +438,62 @@ def cash_flow_chart_svg(
     return _svg(width, height, body)
 
 
+def cash_flow_cumulative_band_svg(
+    low_rows: Sequence[dict[str, Any]],
+    high_rows: Sequence[dict[str, Any]],
+    width: float = 520.0,
+    height: float = 150.0,
+    *,
+    label: str = "Cumulative cash flow scenario range",
+    value_format: Callable[[float], str] = lambda v: f"{v:g}",
+) -> str | None:
+    """Plot the cumulative cash-flow envelope across two screening scenarios."""
+    def values(rows: Sequence[dict[str, Any]]) -> dict[int, float]:
+        result: dict[int, float] = {}
+        for row in rows:
+            try:
+                year = int(row["year"])
+                amount = float(row["cumulative_cash_flow_eur"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(amount):
+                result[year] = amount
+        return result
+
+    low, high = values(low_rows), values(high_rows)
+    years = sorted(set(low) & set(high))
+    if len(years) < 2:
+        return None
+    envelope = [(min(low[year], high[year]), max(low[year], high[year])) for year in years]
+    minimum = min(0.0, min(item[0] for item in envelope))
+    maximum = max(0.0, max(item[1] for item in envelope))
+    span = maximum - minimum or 1.0
+    pad_l, pad_r, top, bottom = 54.0, 12.0, 24.0, 24.0
+    plot_w, plot_h = width - pad_l - pad_r, height - top - bottom
+
+    def x_of(index: int) -> float:
+        return pad_l + plot_w * index / (len(years) - 1)
+
+    def y_of(amount: float) -> float:
+        return top + plot_h * (maximum - amount) / span
+
+    upper = [(x_of(index), y_of(item[1])) for index, item in enumerate(envelope)]
+    lower = [(x_of(index), y_of(item[0])) for index, item in reversed(list(enumerate(envelope)))]
+    body = [_text(pad_l, 13, label, size=8.5, fill=_MUTED, weight="700")]
+    for tick in axis_ticks(span, 3):
+        amount = minimum + tick
+        y = y_of(amount)
+        body.append(f'<line x1="{_num(pad_l)}" y1="{_num(y)}" x2="{_num(width - pad_r)}" y2="{_num(y)}" stroke="{_GRID}" stroke-width="0.6"/>')
+        body.append(_text(pad_l - 5, y + 3, value_format(amount), size=7.5, fill=_MUTED, anchor="end"))
+    body.append(_path([upper + lower], fill=_BAR_SOFT, fill_opacity="0.65", stroke="none"))
+    for series, color in ((low, "#b54708"), (high, _BAR)):
+        points = " ".join(f"{_num(x_of(index))},{_num(y_of(series[year]))}" for index, year in enumerate(years))
+        body.append(f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="1.5"/>')
+    for index in {0, len(years) - 1}:
+        body.append(_text(x_of(index), height - 6, str(years[index]), size=8, fill=_MUTED, anchor="middle"))
+    return _svg(width, height, body)
+
+
 def band_line_chart_svg(
     points: Sequence[dict[str, Any]],
     width: float,

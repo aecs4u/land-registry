@@ -19,7 +19,7 @@ import math
 import os
 import pandas as pd
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pydantic import BaseModel, ConfigDict, ValidationError
 import tempfile
 import time
@@ -2811,6 +2811,27 @@ def _criticality_rank(properties: dict[str, Any]) -> int:
     return 0
 
 
+def _criticality_severity(properties: dict[str, Any]) -> str:
+    return {4: "red", 3: "orange", 2: "yellow"}.get(_criticality_rank(properties), "unknown")
+
+
+def _alert_timestamp_is_fresh(value: Any, *, max_age_hours: float) -> bool:
+    if not value:
+        return False
+    raw = str(value).strip()
+    match = re.search(r"(20\d{2}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?", raw)
+    if match:
+        raw = f"{match.group(1)}T{match.group(2) or '00:00'}:00+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        age = datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)
+        return -timedelta(hours=1) <= age <= timedelta(hours=max_age_hours)
+    except (TypeError, ValueError):
+        return False
+
+
 def _topojson_arc_points(topology: dict[str, Any], arc_index: int) -> list[list[float]]:
     arcs = topology.get("arcs") or []
     index = ~arc_index if arc_index < 0 else arc_index
@@ -2889,15 +2910,16 @@ def _topojson_features(topology: dict[str, Any]) -> list[dict[str, Any]]:
     return features
 
 
-def _active_bulletin_hazard(geometry: dict[str, Any]) -> Optional[dict[str, Any]]:
+def _active_bulletin_hazards(geometry: dict[str, Any]) -> list[dict[str, Any]]:
     bulletin = stats_service.get_criticality_bulletin()
     topology = bulletin and bulletin.get("today_zones")
     if not topology:
-        return None
+        return []
     try:
         from shapely.geometry import shape
 
         parcel_geom = shape(geometry)
+        hazards: list[dict[str, Any]] = []
         for feature in _topojson_features(topology):
             properties = feature.get("properties") or {}
             rank = _criticality_rank(properties)
@@ -2905,45 +2927,65 @@ def _active_bulletin_hazard(geometry: dict[str, Any]) -> Optional[dict[str, Any]
                 continue
             zone_geom = shape(feature["geometry"])
             if parcel_geom.intersects(zone_geom):
-                return {
+                hazards.append({
                     "type": "dpc_criticality",
                     "label": properties.get("Rappresentata nella mappa") or "DPC active criticality warning",
                     "zone": properties.get("Nome zona"),
                     "issue_time": _feed_issue_time(bulletin),
+                    "severity": _criticality_severity(properties),
+                    "source_event_id": "|".join(str(item or "") for item in (
+                        _feed_issue_time(bulletin), properties.get("Codice zona"),
+                        properties.get("Nome zona"), properties.get("Rappresentata nella mappa"),
+                    )),
+                    "source_fresh": _alert_timestamp_is_fresh(_feed_issue_time(bulletin), max_age_hours=48),
+                    "source_coverage": bulletin.get("source_coverage") or bulletin.get("coverage_status"),
+                    "source_record_url": bulletin.get("source_url"),
                     "source": bulletin.get("source"),
-                }
+                })
+        return hazards
     except Exception:
         logger.debug("Unable to evaluate DPC bulletin hazard for saved parcel", exc_info=True)
-    return None
+    return []
 
 
-async def _saved_parcel_active_hazard(row: Dict[str, Any]) -> Optional[dict[str, Any]]:
+def _active_bulletin_hazard(geometry: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Return the first active bulletin match for the shortlist summary."""
+    hazards = _active_bulletin_hazards(geometry)
+    return hazards[0] if hazards else None
+
+
+async def _saved_parcel_active_hazards(row: Dict[str, Any]) -> list[dict[str, Any]]:
+    """Return all active DPC zone matches and the nearest qualifying FIRMS event."""
     geometry = row.get("geometry")
     if isinstance(geometry, str):
         try:
             geometry = json.loads(geometry)
         except json.JSONDecodeError:
             geometry = None
+    hazards: list[dict[str, Any]] = []
     if geometry:
-        bulletin_hazard = await asyncio.to_thread(_active_bulletin_hazard, geometry)
-        if bulletin_hazard:
-            return bulletin_hazard
+        hazards.extend(await asyncio.to_thread(_active_bulletin_hazards, geometry))
     projected = _project_geometry_to_local_meters(geometry)
     if not projected:
-        return None
+        return hazards
     parcel_metric, transformer, lat, lng = projected
-    radius_m = 25_000.0
+    try:
+        radius_km = float(os.getenv("LAND_REGISTRY_FIRMS_ALERT_RADIUS_KM", "25"))
+    except ValueError:
+        radius_km = 25.0
+    radius_km = min(100.0, max(1.0, radius_km))
+    radius_m = radius_km * 1000.0
     from shapely.geometry import Point
 
     # Query a square large enough to include a 25 km buffer around the parcel,
     # then apply the exact distance check below. The extra kilometre covers
     # the geographic bounding-box approximation used by the FIRMS adapter.
     extent_m = parcel_metric.hausdorff_distance(Point(0, 0))
-    query_radius_km = min(500.0, 26.0 + extent_m / 1000.0)
+    query_radius_km = min(500.0, radius_km + 1.0 + extent_m / 1000.0)
     fires = await asyncio.to_thread(stats_service.get_active_fires, query_radius_km, lat, lng)
     detections = fires.get("detections") if isinstance(fires, dict) else None
     if not detections:
-        return None
+        return hazards
 
     matched: list[tuple[float, dict[str, Any]]] = []
     for detection in detections:
@@ -2958,7 +3000,7 @@ async def _saved_parcel_active_hazard(row: Dict[str, Any]) -> Optional[dict[str,
             matched.append((distance_m, detection))
     if matched:
         distance_m, nearest = min(matched, key=lambda item: item[0])
-        return {
+        hazards.append({
             "type": "firms_fire",
             "label": "Active FIRMS fire detection",
             "count": len(matched),
@@ -2966,9 +3008,25 @@ async def _saved_parcel_active_hazard(row: Dict[str, Any]) -> Optional[dict[str,
             "radius_km": radius_m / 1000.0,
             "match_method": "parcel_geometry_distance",
             "observed_at": _firms_observation_time(nearest),
+            "source_event_id": "|".join(str(item or "") for item in (
+                _firms_observation_time(nearest),
+                round(float(nearest.get("latitude")), 5),
+                round(float(nearest.get("longitude")), 5),
+                nearest.get("satellite") or nearest.get("instrument"),
+            )),
+            "severity": "fire",
+            "source_fresh": _alert_timestamp_is_fresh(_firms_observation_time(nearest), max_age_hours=48),
+            "source_coverage": fires.get("source_coverage") or fires.get("coverage_status"),
+            "source_record_url": nearest.get("source_url") or fires.get("source_url"),
             "source": fires.get("source"),
-        }
-    return None
+        })
+    return hazards
+
+
+async def _saved_parcel_active_hazard(row: Dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Compatibility summary for callers that display one active hazard."""
+    hazards = await _saved_parcel_active_hazards(row)
+    return hazards[0] if hazards else None
 
 
 def _saved_parcel_row_to_response(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -3010,7 +3068,9 @@ def _saved_parcel_row_to_response(row: Dict[str, Any]) -> Dict[str, Any]:
         "tags": _saved_parcel_tags(row.get("tags")),
         # SQLite stores 0/1, PostgreSQL a boolean; legacy rows may be NULL.
         "is_favorite": bool(row.get("is_favorite")),
+        "hazard_alerts_opt_in": bool(row.get("hazard_alerts_opt_in")),
         "active_hazard": row.get("active_hazard"),
+        "last_hazard_alert": row.get("last_hazard_alert"),
         "geometry": geometry,
         "created_at": _contract_timestamp(row.get("created_at")),
         "updated_at": _contract_timestamp(row.get("updated_at")),
@@ -3066,6 +3126,7 @@ def _saved_parcel_payload(request: SavedParcelCreateRequest) -> Dict[str, Any]:
         "priority": request.priority,
         "tags": request.tags or [],
         "is_favorite": bool(request.is_favorite),
+        "hazard_alerts_opt_in": bool(request.hazard_alerts_opt_in),
         "geometry": request.geometry,
     }
 
@@ -3092,10 +3153,63 @@ async def _saved_parcel_rows(user_id: str) -> list[Dict[str, Any]]:
         raise _saved_parcel_store_unavailable(exc) from exc
 
 
+async def _saved_parcel_latest_alerts(user_id: str, rows: list[Dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """Fetch one recent persisted alert per parcel, scoped to its owner."""
+    if not rows or not _saved_parcels_use_postgres():
+        return {}
+    ids = [int(row["id"]) for row in rows if row.get("id") is not None]
+    if not ids:
+        return {}
+    try:
+        alerts = await get_async_db().fetch(
+            """SELECT DISTINCT ON (saved_parcel_id)
+                      saved_parcel_id, source, severity, observed_at, created_at, payload
+               FROM parcel_hazard_alert_events
+               WHERE owner_user_id = $1 AND saved_parcel_id = ANY($2::bigint[])
+               ORDER BY saved_parcel_id, created_at DESC, id DESC""",
+            str(user_id),
+            ids,
+        )
+    except Exception as exc:
+        raise _saved_parcel_store_unavailable(exc) from exc
+
+    result: dict[int, dict[str, Any]] = {}
+    for raw in alerts:
+        alert = dict(raw)
+        payload = alert.get("payload")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except json.JSONDecodeError:
+                payload = {}
+        payload = payload if isinstance(payload, dict) else {}
+        result[int(alert["saved_parcel_id"])] = {
+            "source": alert.get("source"),
+            "severity": alert.get("severity"),
+            "observed_at": alert.get("observed_at"),
+            "created_at": alert.get("created_at"),
+            "source_record_url": payload.get("source_record_url"),
+        }
+    return result
+
+
+async def _saved_parcel_attach_latest_alert(user_id: str, row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if row is None:
+        return None
+    alerts = await _saved_parcel_latest_alerts(user_id, [row])
+    enriched = dict(row)
+    enriched["last_hazard_alert"] = alerts.get(int(row["id"]))
+    return enriched
+
+
 async def _saved_parcel_response_items(rows: list[Dict[str, Any]], active_hazard_only: bool = False) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
+    user_id = str(rows[0].get("user_id") or "") if rows else ""
+    latest_alerts = await _saved_parcel_latest_alerts(user_id, rows) if user_id else {}
     for row in rows:
         enriched = dict(row)
+        if enriched.get("id") is not None:
+            enriched["last_hazard_alert"] = latest_alerts.get(int(enriched["id"]))
         if active_hazard_only:
             hazard = await _saved_parcel_active_hazard(enriched)
             if not hazard:
@@ -3169,6 +3283,7 @@ async def create_saved_parcel(
         raise _saved_parcel_store_unavailable(exc) from exc
 
     saved = await _saved_parcel_row(saved_id, user.id)
+    saved = await _saved_parcel_attach_latest_alert(user.id, saved)
     return _saved_parcel_row_to_response(saved)
 
 
@@ -3182,7 +3297,7 @@ async def get_saved_parcel(saved_parcel_id: int, user: ClerkUser = Depends(get_c
     saved = await _saved_parcel_row(saved_parcel_id, user.id)
     if not saved:
         raise HTTPException(status_code=404, detail="Saved parcel not found")
-    return _saved_parcel_row_to_response(saved)
+    return _saved_parcel_row_to_response(await _saved_parcel_attach_latest_alert(user.id, saved))
 
 
 @api_router.patch(
@@ -3232,7 +3347,8 @@ async def update_saved_parcel(
         raise _saved_parcel_store_unavailable(exc) from exc
     if not updated:
         raise HTTPException(status_code=400, detail="No saved-parcel fields to update")
-    return _saved_parcel_row_to_response(await _saved_parcel_row(saved_parcel_id, user.id))
+    updated = await _saved_parcel_row(saved_parcel_id, user.id)
+    return _saved_parcel_row_to_response(await _saved_parcel_attach_latest_alert(user.id, updated))
 
 
 @api_router.delete(

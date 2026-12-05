@@ -1944,6 +1944,25 @@
     return properties.national_cadastral_reference || properties.national_cadastralreference || properties.NATIONALCADASTRALREFERENCE || properties.canonical_reference || properties.national_reference || null;
   }
 
+  function syncSelectedParcelControls() {
+    const reference = state.selectedReference;
+    const savedItem = reference
+      ? state.shortlistItems.find((item) => shortlistReference(item) === reference)
+      : null;
+    state.savedReference = savedItem ? reference : null;
+    const saveButton = $('parcelSaveButton');
+    if (saveButton) {
+      setActionUnavailable(saveButton, Boolean(savedItem));
+      saveButton.textContent = savedItem ? tr('Saved') : tr('Save parcel');
+    }
+    const alertOptIn = $('parcelHazardAlertsOptIn');
+    if (alertOptIn) {
+      alertOptIn.checked = Boolean(savedItem?.hazard_alerts_opt_in);
+      alertOptIn.disabled = !window.landRegistrySignedIn;
+      alertOptIn.dataset.savedParcelId = savedItem ? String(savedItem.id) : '';
+    }
+  }
+
   // The parcel panel is a side sheet whose sections load independently
   // (static/parcel-panel.js). This function owns the page-level glue: title,
   // links, action buttons and the hand-over of the parcel read model. It is
@@ -1961,6 +1980,14 @@
       window.ParcelPanel?.setReadModel(enrichment);
       return;
     }
+    const documentCount = $('parcelDocumentsCount');
+    if (documentCount) {
+      documentCount.hidden = true;
+      documentCount.textContent = '';
+    }
+    $('parcelDocumentsButton')?.setAttribute('aria-label', tr('Open parcel documents'));
+    const documentsButton = $('parcelDocumentsButton');
+    if (documentsButton) documentsButton.title = tr('Open parcel documents');
     // ParcelPanel.show restores section fragments and scrolls to their target.
     // Reveal the sheet first so the browser can calculate the scroll position.
     $('directParcelPanel').hidden = false;
@@ -1987,9 +2014,7 @@
       : '#';
     reportLink.setAttribute('aria-disabled', String(!reference));
     reportLink.tabIndex = reference ? 0 : -1;
-    const saved = state.savedReference === reference;
-    setActionUnavailable($('parcelSaveButton'), saved);
-    $('parcelSaveButton').textContent = saved ? tr('Saved') : tr('Save parcel');
+    syncSelectedParcelControls();
     syncFavoriteButton();
     $('directParcelPanel').hidden = false;
     $('mapHelpNote').hidden = true;
@@ -3413,6 +3438,7 @@
           source: 'cadastral',
           national_reference: reference,
           label: `Parcel ${reference}`,
+          hazard_alerts_opt_in: Boolean($('parcelHazardAlertsOptIn')?.checked),
           geometry: state.selectedFeature?.geometry || null,
         }),
       });
@@ -3421,6 +3447,7 @@
         state.savedReference = reference;
         button.textContent = tr('Already saved');
         mapStatus('Parcel already saved');
+        await loadShortlist();
         return;
       }
       if (!response.ok) throw new Error('Could not save parcel');
@@ -3433,6 +3460,45 @@
       button.textContent = tr('Save parcel');
       mapStatus(error.message || 'Could not save parcel', true);
     } finally { button.removeAttribute('aria-busy'); task.finish(); }
+  }
+
+  async function updateSelectedParcelAlertOptIn(event) {
+    const checkbox = event.currentTarget;
+    const reference = state.selectedReference;
+    if (!reference || !window.landRegistrySignedIn) {
+      checkbox.checked = false;
+      mapStatus('Sign in to manage parcel alerts', true);
+      return;
+    }
+    let item = state.shortlistItems.find((entry) => shortlistReference(entry) === reference);
+    if (!item) {
+      await loadShortlist();
+      item = state.shortlistItems.find((entry) => shortlistReference(entry) === reference);
+    }
+    if (!item) {
+      // The preference will be stored with the parcel when the user saves it.
+      mapStatus('Save this parcel to enable hazard alerts');
+      return;
+    }
+    checkbox.disabled = true;
+    try {
+      const response = await fetch(`/api/v1/saved-parcels/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hazard_alerts_opt_in: checkbox.checked }),
+      });
+      if (!response.ok) throw new Error('Could not update parcel alert preference');
+      const updated = await response.json();
+      item.hazard_alerts_opt_in = Boolean(updated.hazard_alerts_opt_in);
+      checkbox.checked = item.hazard_alerts_opt_in;
+      mapStatus(checkbox.checked ? 'Parcel hazard alerts enabled' : 'Parcel hazard alerts disabled');
+      renderShortlist();
+    } catch (error) {
+      checkbox.checked = Boolean(item.hazard_alerts_opt_in);
+      mapStatus(error.message || 'Could not update parcel alert preference', true);
+    } finally {
+      checkbox.disabled = false;
+    }
   }
 
   async function downloadParcelReport(event) {
@@ -3569,6 +3635,7 @@
         <label><span>${escapeHtml(tr('Priority'))}</span><select name="priority">${priorityOptions}</select></label>
         <label><span>${escapeHtml(tr('Notes'))}</span><textarea name="notes" rows="3" maxlength="5000">${escapeHtml(item.notes || '')}</textarea></label>
         <label><span>${escapeHtml(tr('Tags'))}</span><input name="tags" type="text" maxlength="1019" placeholder="${escapeHtml(tr('Separate tags with commas'))}" value="${escapeHtml((item.tags || []).join(', '))}"></label>
+        <label><input name="hazard_alerts_opt_in" type="checkbox"${item.hazard_alerts_opt_in ? ' checked' : ''}> ${escapeHtml(tr('Notify me about fresh severe fire or DPC alerts for this parcel'))}</label>
         <div class="shortlist-edit-actions">
           <button type="submit">${escapeHtml(tr('Save changes'))}</button>
           <button type="button" data-shortlist-edit-cancel>${escapeHtml(tr('Cancel'))}</button>
@@ -3582,6 +3649,7 @@
     populateShortlistStatusFilter();
     renderShortlistSummary();
     syncFavoriteButton();
+    syncSelectedParcelControls();
     const list = $('shortlistList');
     if (!list) return;
     const items = filteredShortlistItems();
@@ -3616,6 +3684,9 @@
       const hazard = item.active_hazard
         ? `<small class="shortlist-hazard">${escapeHtml(hazardLabel)}${hazardTime ? ` · ${escapeHtml(hazardTime)}` : ''}</small>`
         : '';
+      const lastAlert = item.last_hazard_alert
+        ? `<small class="shortlist-last-alert">${escapeHtml(tr('Last alert'))}: ${escapeHtml(item.last_hazard_alert.severity || item.last_hazard_alert.source || '')}${item.last_hazard_alert.created_at ? ` · ${escapeHtml(item.last_hazard_alert.created_at)}` : ''}</small>`
+        : '';
       return `
         <article class="shortlist-item" role="listitem">
           <div class="shortlist-item-header">
@@ -3623,6 +3694,7 @@
               <strong>${item.is_favorite ? '<span class="shortlist-favorite-mark" aria-hidden="true">★</span> ' : ''}${escapeHtml(shortlistTitle)}</strong>
               ${showReference ? `<small>${escapeHtml(reference)}</small>` : ''}
               ${hazard}
+              ${lastAlert}
             </div>
             <span class="shortlist-priority" role="img" title="${escapeHtml(priorityLabel)}" aria-label="${escapeHtml(priorityLabel)}"><strong>${escapeHtml(priorityDisplay)}</strong></span>
           </div>
@@ -3678,6 +3750,7 @@
           priority: priorityValue === '' ? null : Number(priorityValue),
           notes: form.elements.namedItem('notes').value.trim() || null,
           tags,
+          hazard_alerts_opt_in: form.elements.namedItem('hazard_alerts_opt_in').checked,
         };
         submit.disabled = true;
         const task = beginMapProgress('shortlist-update', 'Saving…');
@@ -8036,6 +8109,8 @@
     $('locateButton').addEventListener('click', locate);
     $('shareButton').addEventListener('click', copyLink);
     $('parcelSaveButton').addEventListener('click', saveParcel);
+    $('parcelHazardAlertsOptIn')?.addEventListener('change', updateSelectedParcelAlertOptIn);
+    $('parcelDocumentsButton')?.addEventListener('click', () => window.ParcelPanel?.focusSection('documents'));
     $('parcelFavoriteButton')?.addEventListener('click', toggleFavorite);
     $('parcelReportLink')?.addEventListener('click', downloadParcelReport);
     $('parcelAdjacentButton').addEventListener('click', findAdjacentParcels);

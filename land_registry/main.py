@@ -43,6 +43,8 @@ from land_registry.routers.api_keys import router as api_keys_router
 from land_registry.routers.auth_pages import router as auth_pages_router
 from land_registry.routers.enrichment import enrichment_router
 from land_registry.routers.parcel_dossier import parcel_dossier_router
+from land_registry.routers.documents import router as documents_router
+from land_registry.routers.notifications import router as notifications_router
 from land_registry.cadastral_purchases import is_purchase_admin
 from land_registry.routers.cadastral_purchases import router as cadastral_purchases_router
 from land_registry.routers.api import account_workspace_snapshot, load_account_preferences
@@ -1064,6 +1066,8 @@ setup_billing(
 app.include_router(enrichment_router, prefix="/api/v1/enrichment", tags=["enrichment"])
 # The Typst dossier is declared before the deprecated ReportLab routes would match, and shares their prefix.
 app.include_router(parcel_dossier_router, prefix="/api/v1/enrichment", tags=["enrichment"])
+app.include_router(documents_router, prefix="/api/v1", tags=["documents"])
+app.include_router(notifications_router, prefix="/api/v1", tags=["notifications"])
 
 root_folder = os.path.dirname(__file__)
 
@@ -2265,6 +2269,118 @@ for _page_key in PAGE_KEYS:
         include_in_schema=False,
         dependencies=_page_dependencies,
     )
+
+
+@app.get("/notifications", response_class=HTMLResponse, dependencies=[Depends(_require_private_template)])
+async def notifications_page(request: Request, user=Depends(get_current_user_optional)):
+    """Show notifications belonging to the signed-in user."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    from land_registry.routers.notifications import _db, _row
+
+    rows = await _db().fetch(
+        """SELECT id, title, message, priority, is_read, action_url, action_label,
+                  extra_data, created_at
+           FROM notifications WHERE user_id = $1 AND is_archived = FALSE
+           ORDER BY created_at DESC, id DESC LIMIT 100""",
+        str(user.id),
+    )
+    locale = detect_locale(request)
+    english = locale.startswith("en")
+    title = "Notifications" if english else "Notifiche"
+    empty = "No notifications yet." if english else "Non ci sono ancora notifiche."
+    mark_read = "Mark as read" if english else "Segna come letta"
+    cards = []
+    for raw in rows:
+        item = _row(raw)
+        extra = item.get("extra_data") or {}
+        extra = extra if isinstance(extra, dict) else {}
+        parcel = html_lib.escape(str(extra.get("parcel_reference") or ""))
+        source = html_lib.escape(str(extra.get("source") or ""))
+        target = item.get("action_url")
+        internal_target = str(target or "")
+        action = (
+            f'<a href="{html_lib.escape(internal_target, quote=True)}">{html_lib.escape(str(item.get("action_label") or ("Open" if english else "Apri")))}</a>'
+            if internal_target.startswith("/") and not internal_target.startswith("//") else ""
+        )
+        source_url = extra.get("source_record_url")
+        try:
+            source_parts = urlsplit(str(source_url or ""))
+            valid_source_url = source_parts.scheme == "https" and bool(source_parts.hostname) and not source_parts.username
+        except ValueError:
+            valid_source_url = False
+        source_action = (
+            f'<a href="{html_lib.escape(str(source_url), quote=True)}" target="_blank" rel="noopener noreferrer">'
+            f'{"Source record" if english else "Scheda della fonte"}</a>'
+            if valid_source_url else ""
+        )
+        read_status = "" if item.get("is_read") else f'<button type="button" data-read-id="{int(item["id"])}">{mark_read}</button>'
+        created = html_lib.escape(str(item.get("created_at") or ""))
+        cards.append(
+            f'<article class="notification-card" data-notification-id="{int(item["id"])}" data-read="{str(bool(item.get("is_read"))).lower()}">'
+            f'<h2>{html_lib.escape(str(item.get("title") or ""))}</h2>'
+            f'<p>{html_lib.escape(str(item.get("message") or ""))}</p>'
+            f'<small>{created}{f" · {parcel}" if parcel else ""}{f" · {source}" if source else ""}</small>'
+            f'<p>{action} {source_action} <span class="notification-read-status">{read_status}</span></p></article>'
+        )
+    body = "".join(cards) or f'<p class="empty">{empty}</p>'
+    nonce = html_lib.escape(str(getattr(request.state, "csp_nonce", "")), quote=True)
+    script = (
+        '<script nonce="' + nonce + '">document.addEventListener("click",async(event)=>{'
+        'const button=event.target.closest("[data-read-id]");if(!button)return;'
+        'button.disabled=true;try{const response=await fetch("/api/v1/notifications/"+encodeURIComponent(button.dataset.readId)+"/read",'
+        '{method:"PATCH",headers:{Accept:"application/json"}});if(!response.ok)throw new Error();'
+        'const card=button.closest(".notification-card");if(card)card.dataset.read="true";button.remove();'
+        '}catch(_error){button.disabled=false;button.textContent="' + ("Could not mark as read" if english else "Impossibile segnare come letta") + '";}'
+        '});</script>'
+    )
+    return HTMLResponse(
+        "<!doctype html><html lang=\"" + locale + "\"><head><meta charset=\"utf-8\">"
+        + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        + f"<title>{title} · Land Registry</title>"
+        + "<style>body{font:16px/1.6 system-ui;margin:0;background:#f7f8fa;color:#1d2733}main{max-width:760px;margin:32px auto;padding:16px}article{background:white;border:1px solid #dde2e8;border-radius:10px;padding:12px 18px;margin:12px 0}article[data-read=false]{border-left:4px solid #1a5490}small{color:#5a6877}a,button{color:#1a5490}button{cursor:pointer}</style>"
+        + "</head><body><main><p><a href=\"/map\">← Land Registry</a></p>"
+        + f"<h1>{title}</h1>{body}</main>{script}</body></html>"
+    )
+
+
+@app.get("/documents/{type}", response_class=HTMLResponse)
+async def document_type_landing_page(type: str, request: Request):
+    """Explain one generated parcel document and the inputs it needs."""
+    from land_registry.documents.registry import get_document_type
+
+    spec = get_document_type(type)
+    if spec is None:
+        raise HTTPException(status_code=404, detail="Unknown parcel document type")
+    locale = detect_locale(request)
+    payload = spec.as_dict(locale)
+    title = html_lib.escape(str(payload["title"]))
+    purpose = html_lib.escape(str(payload["purpose"]))
+    limits = html_lib.escape(str(payload["limits"]))
+    audience = html_lib.escape(str(payload["audience"]))
+    page_range = html_lib.escape(str(payload["page_range"]))
+    required = payload["required_inputs"]
+    labels = {
+        "it": ("Documento particella", "Dati richiesti", "Apri la mappa", "Limiti d'uso", "Destinatari", "Lunghezza indicativa", "PDF di esempio", "Anteprima non disponibile: non è presente una particella di esempio verificata e riproducibile."),
+        "en": ("Parcel document", "Required inputs", "Open the map", "Limits", "Intended audience", "Indicative length", "Sample PDF", "Preview unavailable: no verified, reproducible sample parcel is registered."),
+    }["en" if locale.startswith("en") else "it"]
+    inputs_html = "".join(f"<li>{html_lib.escape(str(item))}</li>" for item in required)
+    html = (
+        "<!doctype html><html lang=\"" + locale + "\"><head><meta charset=\"utf-8\">"
+        + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        + f"<title>{title} · Land Registry</title>"
+        + "<style>body{font:16px/1.6 system-ui;margin:0;background:#f7f8fa;color:#1d2733}"
+        + "main{max-width:760px;margin:48px auto;padding:24px;background:white;border:1px solid #dde2e8;border-radius:12px}"
+        + "a{color:#1a5490}</style></head><body><main>"
+        + f"<p>{html_lib.escape(labels[0])}</p><h1>{title}</h1><p>{purpose}</p>"
+        + f"<p><strong>{html_lib.escape(labels[4])}:</strong> {audience}</p>"
+        + f"<p><strong>{html_lib.escape(labels[5])}:</strong> {page_range}</p>"
+        + f"<h2>{html_lib.escape(labels[3])}</h2><p>{limits}</p>"
+        + (f"<h2>{html_lib.escape(labels[1])}</h2><ul>{inputs_html}</ul>" if required else "")
+        + f"<h2>{html_lib.escape(labels[6])}</h2><p>{html_lib.escape(labels[7])}</p>"
+        + f"<p><a href=\"/map\">{html_lib.escape(labels[2])}</a></p></main></body></html>"
+    )
+    return HTMLResponse(html)
 
 
 @app.get("/data-sources", response_class=HTMLResponse)

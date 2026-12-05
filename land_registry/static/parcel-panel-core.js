@@ -546,10 +546,17 @@
       const max = Number(row.prezzo_max);
       return { label: `${row.anno} S${row.semestre}`, min, max, mid: (min + max) / 2 };
     });
+    const rentPoints = rows.map((row) => {
+      const min = toNumber(row.locazione_min);
+      const max = toNumber(row.locazione_max);
+      return min === null || max === null ? null : {
+        label: `${row.anno} S${row.semestre}`, min, max, mid: (min + max) / 2,
+      };
+    }).filter(Boolean);
     const first = points[0];
     const last = points[points.length - 1];
     const change = first && last && first.mid ? ((last.mid - first.mid) / first.mid) * 100 : null;
-    return { points, change, first, last };
+    return { points, rentPoints, change, first, last };
   }
 
   /** Inline SVG: min..max band with the midpoint line. ``series`` from omiHistorySeries. */
@@ -565,10 +572,20 @@
     const upper = points.map((point, index) => `${x(index).toFixed(1)},${y(point.max).toFixed(1)}`);
     const lower = points.map((point, index) => `${x(index).toFixed(1)},${y(point.min).toFixed(1)}`).reverse();
     const line = points.map((point, index) => `${x(index).toFixed(1)},${y(point.mid).toFixed(1)}`).join(' ');
+    const rentPoints = series.rentPoints || [];
+    const rentLow = rentPoints.length ? Math.min(...rentPoints.map((point) => point.min)) : null;
+    const rentHigh = rentPoints.length ? Math.max(...rentPoints.map((point) => point.max)) : null;
+    const rentSpan = rentLow === null ? null : rentHigh - rentLow;
+    const rentY = (value) => height - padY - (rentSpan === 0 ? 0.5 : (value - rentLow) / rentSpan) * (height - padY * 2);
+    const rentLine = rentPoints.map((point, index) => {
+      const pointIndex = points.findIndex((sale) => sale.label === point.label);
+      return pointIndex < 0 ? null : `${x(pointIndex).toFixed(1)},${rentY(point.mid).toFixed(1)}`;
+    }).filter(Boolean).join(' ');
     const lastIndex = points.length - 1;
     return `<svg class="parcel-chart parcel-history-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(ariaLabel || '')}">`
       + `<polygon class="parcel-chart-band" points="${upper.concat(lower).join(' ')}"></polygon>`
       + `<polyline class="parcel-chart-line" points="${line}" fill="none" vector-effect="non-scaling-stroke"></polyline>`
+      + (rentLine ? `<polyline class="parcel-history-rent-line" points="${rentLine}" fill="none" vector-effect="non-scaling-stroke"></polyline>` : '')
       + `<circle class="parcel-chart-dot" cx="${x(lastIndex).toFixed(1)}" cy="${y(points[lastIndex].mid).toFixed(1)}" r="3.5"></circle>`
       + '</svg>';
   }
@@ -593,6 +610,40 @@
       ratios: props.ratios || {},
       benchmark,
     };
+  }
+
+  function censusDistribution(properties, denominatorKey, columns) {
+    if (!properties || typeof properties !== 'object') return null;
+    const denominator = toNumber(properties[denominatorKey]);
+    if (denominator === null || denominator <= 0) return null;
+    const items = columns.map(([label, key]) => ({ label, count: toNumber(properties[key]) }));
+    if (items.some((item) => item.count === null || item.count < 0)) return null;
+    const total = items.reduce((sum, item) => sum + item.count, 0);
+    if (Math.abs(total - denominator) > 0.5) return null;
+    return items.map((item) => ({ ...item, share: item.count / denominator }));
+  }
+
+  /** Complete education distribution from ISTAT 2021 counts, or null if incomplete. */
+  function censusEducationDistribution(properties) {
+    return censusDistribution(properties, 'p83', [
+      ['No qualification', 'p86'],
+      ['Primary', 'p87'],
+      ['Lower secondary', 'p88'],
+      ['Upper secondary or vocational', 'p89'],
+      ['Tertiary', 'p90'],
+    ]);
+  }
+
+  /** Complete household-size distribution from ISTAT 2021 counts, or null if incomplete. */
+  function censusHouseholdSizeDistribution(properties) {
+    return censusDistribution(properties, 'pf1', [
+      ['1 person', 'pf3'],
+      ['2 people', 'pf4'],
+      ['3 people', 'pf5'],
+      ['4 people', 'pf6'],
+      ['5 people', 'pf7'],
+      ['6 or more people', 'pf8'],
+    ]);
   }
 
   /** Census 2021 sex totals and 5-year age groups, or null when fields are absent. */
@@ -927,7 +978,8 @@
     omiConditionLabel, omiTypologyLabel, omiQuoteLabel, omiQuotesLackPeriod, omiQuotePeriod,
     omiUnitArea, selectOmiQuoteForCategory, omiMunicipalityQuoteRange, estimateOmiUnit, estimateOmiUnits,
     omiHistorySeries, historyChartSvg,
-    censusSummary, censusDemographics, incomeBracketLabel, incomeBracketRows, riskLevel, hydroHazardSummary, qualityHighlights, seismicLabel, bulletinSeverity,
+    censusSummary, censusDemographics, censusEducationDistribution, censusHouseholdSizeDistribution,
+    incomeBracketLabel, incomeBracketRows, riskLevel, hydroHazardSummary, qualityHighlights, seismicLabel, bulletinSeverity,
     foldName, findBulletinZone, feedRefreshValue, parseFireObservationTime, indicatorLabel,
     flattenValues, safeHttpUrl, blockMetadataHtml,
   };

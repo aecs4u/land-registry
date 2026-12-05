@@ -1135,6 +1135,18 @@ async def get_parcel_details(
         ) from exc
     if result is None:
         raise HTTPException(status_code=404, detail=f"No enrichment data found for '{national_reference}'")
+    if view == "panel":
+        # Rooftop PV is a separate, bounded source path. A PVGIS or building
+        # source outage must not turn a successful parcel profile into a 5xx.
+        try:
+            from land_registry.rooftop_pv import aget_rooftop_solar
+
+            rooftop = await aget_rooftop_solar(national_reference, feature_id=id)
+        except Exception as exc:  # noqa: BLE001 - optional enrichment
+            logger.info("Rooftop PV screening unavailable for %s (%s)", national_reference, type(exc).__name__)
+            rooftop = {"available": False, "reason": "rooftop_lookup_failed"}
+        result = dict(result)
+        result.setdefault("blocks", {})["rooftop_solar"] = rooftop
     return result
 
 

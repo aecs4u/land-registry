@@ -133,6 +133,7 @@ class SavedParcelCreateRequest(SavedParcelCreateRequestBase, table=False):
     priority: int | None = Field(default=None, ge=0, le=5)
     tags: list[str] | None = None
     is_favorite: bool | None = None
+    hazard_alerts_opt_in: bool = False
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -147,12 +148,17 @@ class SavedParcelResponse(SavedParcelResponseBase, table=False):
     priority: int | None = None
     tags: list[str] = Field(default_factory=list)
     is_favorite: bool = False
+    hazard_alerts_opt_in: bool = False
     active_hazard: dict[str, Any] | None = Field(
         default=None,
         description=(
             "Current DPC bulletin intersection or nearest FIRMS fire detection within 25 km of the parcel geometry; "
             "includes source timing and match distance when available."
         ),
+    )
+    last_hazard_alert: dict[str, Any] | None = Field(
+        default=None,
+        description="Most recent persisted opt-in hazard alert for this saved parcel, if any.",
     )
 
 
@@ -163,6 +169,7 @@ class SavedParcelUpdateRequest(SavedParcelUpdateRequestBase, table=False):
     priority: int | None = Field(default=None, ge=0, le=5)
     tags: list[str] | None = None
     is_favorite: bool | None = None
+    hazard_alerts_opt_in: bool | None = None
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -173,7 +180,7 @@ class SavedParcelUpdateRequest(SavedParcelUpdateRequestBase, table=False):
     def require_update_field(self):
         update_fields = {
             "parcel_version_id", "dataset_version", "label", "notes", "status",
-            "priority", "tags", "is_favorite",
+            "priority", "tags", "is_favorite", "hazard_alerts_opt_in",
         }
         if not self.model_fields_set.intersection(update_fields):
             raise ValueError("at least one saved-parcel field is required")

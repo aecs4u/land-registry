@@ -40,12 +40,12 @@
     population_density_per_km2: { label: 'Italy', value: 196, unit: 'residents/km²', year: 2021 },
   };
   const TABS = [
-    { id: 'value', title: 'Value' },
-    { id: 'property', title: 'Property' },
-    { id: 'territory', title: 'Territory' },
-    { id: 'context', title: 'Context' },
-    { id: 'energy', title: 'Energy' },
-    { id: 'data', title: 'Data' },
+    { id: 'value', title: 'Value', description: 'OMI market references and auction records for this parcel.', description_it: 'Riferimenti di mercato OMI e aste associate alla particella.' },
+    { id: 'property', title: 'Property', description: 'Cadastral units, addresses and mapped building footprints.', description_it: 'Unità catastali, indirizzi e impronte degli edifici mappate.' },
+    { id: 'territory', title: 'Territory', description: 'Environmental risks, terrain, land cover and protection sources.', description_it: 'Rischi ambientali, terreno, uso del suolo e fonti dei vincoli.' },
+    { id: 'context', title: 'Context', description: 'Population, census and municipality-level context.', description_it: 'Popolazione, censimento e contesto comunale.' },
+    { id: 'energy', title: 'Energy', description: 'Municipal solar context and preliminary building rooftop screening.', description_it: 'Contesto solare comunale e screening preliminare delle coperture.' },
+    { id: 'data', title: 'Data', description: 'Source coverage, vintages and availability for this parcel.', description_it: 'Copertura delle fonti, date e disponibilità dei dati per la particella.' },
   ];
   const TAB_HASHES = {
     value: 'valore', property: 'immobile', territory: 'territorio', context: 'contesto', energy: 'energia', data: 'dati',
@@ -59,7 +59,9 @@
     ['anncsu_addresses', 'Civic addresses (ANNCSU)'],
     ['risk', 'Risks'], ['subsidence', 'Subsidence'], ['terrain', 'Terrain'], ['population', 'Modelled population'],
     ['buildings', 'Buildings'], ['economics', 'Economy'], ['demographics', 'ISTAT demographics'],
-    ['land_cover', 'Land cover'], ['valuation', 'OMI valuation'], ['valuation_history', 'OMI history'],
+    ['land_cover', 'Land cover'], ['urban_atlas', 'Urban Atlas'],
+    ['education_distribution', 'Education distribution'], ['household_size_distribution', 'Household-size distribution'],
+    ['valuation', 'OMI valuation'], ['valuation_history', 'OMI history'],
     ['coastal_erosion', 'Coastal change (2006–2020)'], ['cultural_heritage', 'Cultural heritage'], ['solar', 'Solar potential'],
     ['poi', 'Points of interest'], ['nightlights', 'Night lights'], ['opendata', 'Cadastral OpenData'], ['pvp', 'PVP auctions'],
   ];
@@ -320,6 +322,29 @@
   const text = (value) => esc(value);
   const note = (message) => `<p class="parcel-note">${esc(message)}</p>`;
   const empty = (message) => ({ body: note(message), empty: true });
+  function rooftopCashFlowBandSvg(lowRows, highRows, ariaLabel) {
+    if (!Array.isArray(lowRows) || !Array.isArray(highRows) || !lowRows.length || lowRows.length !== highRows.length) return '';
+    const points = lowRows.map((row, index) => ({
+      year: Core.toNumber(row.year),
+      low: Core.toNumber(row.cumulative_cash_flow_eur),
+      high: Core.toNumber(highRows[index] && highRows[index].cumulative_cash_flow_eur),
+    })).filter((point) => point.year !== null && point.low !== null && point.high !== null);
+    if (points.length < 2) return '';
+    const width = 320; const height = 92; const padX = 8; const padY = 8;
+    const min = Math.min(...points.map((point) => Math.min(point.low, point.high)));
+    const max = Math.max(...points.map((point) => Math.max(point.low, point.high)));
+    const span = max - min;
+    const x = (index) => padX + index * (width - 2 * padX) / (points.length - 1);
+    const y = (value) => height - padY - (span === 0 ? 0.5 : (value - min) / span) * (height - 2 * padY);
+    const upper = points.map((point, index) => `${x(index).toFixed(1)},${y(point.high).toFixed(1)}`);
+    const lower = points.map((point, index) => `${x(index).toFixed(1)},${y(point.low).toFixed(1)}`).reverse();
+    const lowLine = points.map((point, index) => `${x(index).toFixed(1)},${y(point.low).toFixed(1)}`).join(' ');
+    const highLine = points.map((point, index) => `${x(index).toFixed(1)},${y(point.high).toFixed(1)}`).join(' ');
+    return `<svg class="parcel-chart parcel-rooftop-cashflow" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(ariaLabel || '')}">`
+      + `<polygon class="parcel-pv-cashflow-band" points="${upper.concat(lower).join(' ')}"></polygon>`
+      + `<polyline class="parcel-pv-cashflow-low" points="${lowLine}" fill="none" vector-effect="non-scaling-stroke"></polyline>`
+      + `<polyline class="parcel-pv-cashflow-high" points="${highLine}" fill="none" vector-effect="non-scaling-stroke"></polyline></svg>`;
+  }
   /** Model identifiers sit behind a disclosure rather than next to the figures they describe. */
   function modelVersionDetails(versions, tr) {
     const list = [...new Set((versions || []).filter(Boolean))];
@@ -856,7 +881,7 @@
         return {
           badge: records.length,
           meta,
-          body: records.join('') + note(ctx.tr('OpenData values are shown as recorded by the cadastral source; they may be incomplete.')),
+          body: records + note(ctx.tr('OpenData values are shown as recorded by the cadastral source; they may be incomplete.')),
         };
       },
     },
@@ -865,13 +890,26 @@
       id: 'omi', tab: 'value', icon: 'euro-sign', title: 'OMI valuation', eager: true,
       load: async (ctx) => {
         if (!ctx.cadastralCode) return null;
-        const [quotes, zone] = await Promise.all([
+        const [quotes, zone, footprints, archive] = await Promise.all([
           ctx.fetchJson(`${API}/omi/quotes?${new URLSearchParams({ comune: ctx.cadastralCode })}`),
           ctx.zoneMatch(),
+          ctx.reference
+            ? ctx.fetchJson(`${API}/building-footprints/${encodeURIComponent(ctx.reference)}${ctx.featureId == null ? '' : `?id=${encodeURIComponent(ctx.featureId)}`}`)
+            : Promise.resolve({ ok: false, data: null }),
+          ctx.reference
+            ? ctx.fetchJson(`${API}/documents?${new URLSearchParams({ parcel_reference: ctx.reference })}`)
+            : Promise.resolve({ ok: false, data: null }),
         ]);
         if (!quotes.ok) throw Object.assign(new Error('OMI quotes unavailable'), { status: quotes.status });
         const sister = await ctx.sisterParcelRecords();
-        return { ...quotes.data, zone, zoneUnavailable: ctx.municipalityFailed === true, sister: sister.ok ? sister.data : null };
+        return {
+          ...quotes.data,
+          zone,
+          zoneUnavailable: ctx.municipalityFailed === true,
+          sister: sister.ok ? sister.data : null,
+          buildingFootprints: footprints.ok ? footprints.data : null,
+          archivedDocuments: archive.ok && archive.data ? archive.data.items || [] : [],
+        };
       },
       render: (data, ctx) => {
         const { tr } = ctx;
@@ -900,7 +938,7 @@
           body: `${note(tr('No valid sale quote is available for an estimate.'))}${allQuotes}`,
         };
         const area = Core.parcelAreaSqm(ctx.props);
-        const initial = Core.defaultEstimateArea(hasSisterPropertyUnits ? null : (area && area.value));
+        const initial = Core.defaultEstimateArea(area && area.value);
         const detected = data.zone && data.zone.matched && String(data.zone.zone || '').toUpperCase();
         const detectedHasQuotes = detected && quotes.some((quote) => String(quote.zona || '').toUpperCase() === detected);
         const zoneNotice = detectedHasQuotes
@@ -934,6 +972,18 @@
           ? note(tr('The estimator selector shows the first {limit} sale quotes; the table lists all current quotes.', { limit: 80 }))
           : '';
         const unitValuations = omiUnitValuations(data.sister, quoteList, quotes, data.zone, ctx);
+        const footprint = data.buildingFootprints && data.buildingFootprints.available === true
+          ? data.buildingFootprints.data : null;
+        const footprintArea = Core.toNumber(footprint && footprint.footprint_area_sqm);
+        const buildingCount = Core.toNumber(footprint && footprint.building_count);
+        const addressCount = Core.toNumber(data.sister && data.sister.address_count);
+        const footprintSuggestion = footprintArea !== null && footprintArea > 0
+          ? `<button type="button" class="secondary-action parcel-footprint-suggestion" id="parcelOmiUseFootprint" data-area="${footprintArea}">${esc(tr('Use building footprint ({area} m²)', { area: Core.formatNumber(footprintArea, 1) }))}</button>`
+            + note(tr('Footprint area is not floor or commercial surface; use it only after review.'))
+            + ((buildingCount > 1 || addressCount > 1)
+              ? note(tr('This parcel has {buildings} mapped buildings and {addresses} civic addresses. The combined footprint does not identify a single unit surface.', { buildings: buildingCount ?? '—', addresses: addressCount ?? '—' }))
+              : '')
+          : '';
         return {
           badge: quoteList.length,
           meta,
@@ -941,14 +991,27 @@
             <div class="parcel-form">
               <label for="parcelOmiQuote">${esc(tr('OMI zone and property type'))}</label>
               <select id="parcelOmiQuote" class="parcel-input">${initialQuoteIndex < 0 ? `<option value="" selected>${esc(tr('Choose an OMI zone and property type'))}</option>` : ''}${options}</select>
+              <label for="parcelOmiSurfaceBasis">${esc(tr('Surface basis'))}</label>
+              <select id="parcelOmiSurfaceBasis" class="parcel-input"><option value="">${esc(tr('Choose the surface basis'))}</option><option value="commercial">${esc(tr('Commercial surface'))}</option><option value="net">${esc(tr('Net surface'))}</option><option value="gross">${esc(tr('Gross surface'))}</option></select>
               <label for="parcelOmiArea">${esc(tr('Surface used for the estimate (m²)'))}</label>
-              <input id="parcelOmiArea" class="parcel-input" type="number" inputmode="decimal" min="1" step="1" value="${esc(initial.value)}" placeholder="${esc(tr('e.g. 100'))}">
+              <input id="parcelOmiArea" class="parcel-input" type="number" inputmode="decimal" min="1" step="0.1" value="${esc(initial.value)}" placeholder="${esc(tr('Enter a measured surface'))}">
+              <label>${esc(tr('Balcony (m²)'))}<input class="parcel-input" data-omi-recorded-only data-omi-recorded-name="balcony_sqm" type="number" min="0" step="0.1"></label>
+              <label>${esc(tr('Terrace (m²)'))}<input class="parcel-input" data-omi-recorded-only data-omi-recorded-name="terrace_sqm" type="number" min="0" step="0.1"></label>
+              <label>${esc(tr('Garden (m²)'))}<input class="parcel-input" data-omi-recorded-only data-omi-recorded-name="garden_sqm" type="number" min="0" step="0.1"></label>
+              <label>${esc(tr('Cellar (m²)'))}<input class="parcel-input" data-omi-recorded-only data-omi-recorded-name="cellar_sqm" type="number" min="0" step="0.1"></label>
+              <label>${esc(tr('Attic (m²)'))}<input class="parcel-input" data-omi-recorded-only data-omi-recorded-name="attic_sqm" type="number" min="0" step="0.1"></label>
+              <label>${esc(tr('Floor'))}<input class="parcel-input" data-omi-recorded-only data-omi-recorded-name="floor" type="number" step="1"></label>
+              <label>${esc(tr('Lift'))}<select class="parcel-input" data-omi-recorded-only data-omi-recorded-name="lift"><option value="">—</option><option value="yes">${esc(tr('Yes'))}</option><option value="no">${esc(tr('No'))}</option></select></label>
             </div>
+            ${footprintSuggestion}
+            ${note(tr('No surface conversion or accessory coefficients are applied. Balcony, terrace, garden, cellar, attic, floor and lift are recorded for review only.'))}
             ${hasSisterPropertyUnits && area ? note(tr('Parcel geometry area is not used for SISTER unit estimates; enter the commercial surface of the selected unit.')) : ''}
             ${initial.hasParcelArea ? note(tr('The parcel measures {area}, which is land area, not floor area: enter the commercial surface of the building to estimate.', { area: Core.formatArea(area.value) })) : ''}
             ${snapshotNote}
+            <div id="parcelOmiDocumentSnapshots"></div>
             <div id="parcelOmiQuoteRows" class="parcel-quote-rows"></div>
             <div id="parcelOmiEstimate" class="parcel-estimate" aria-live="polite"></div>
+            <button type="button" id="parcelOmiConfirmEstimate" class="secondary-action" disabled>${esc(tr('Confirm estimate'))}</button>
             <p class="parcel-note parcel-disclaimer">${esc(tr('Indicative estimate: surface × the selected OMI interval. It is not an appraisal and does not account for the building\'s commercial consistency, actual condition or whether the OMI zone is the right one.'))}</p>
             ${unitValuations}
             ${allQuotes}
@@ -1302,6 +1365,9 @@
       render: (data, ctx) => {
         const { tr } = ctx;
         if (data && data.unresolved) return empty(tr('The selected parcel has no canonical feature identifier.'));
+        if (data && data.status && data.status !== 'published') {
+          return unavailable(tr('Cultural-heritage records are unavailable until source, licence and geometry review is complete.'));
+        }
         if (!data || data.status !== 'published') {
           return unavailable(tr('Protection source tables are not available on this server.'));
         }
@@ -1312,7 +1378,13 @@
         const typeLabel = (type) => type === 'landscape'
           ? tr('Landscape constraints')
           : tr('Cultural heritage protections');
-        const records = (Array.isArray(data.constraints) ? data.constraints : []).map((item) => {
+        const publishedRecords = (Array.isArray(data.constraints) ? data.constraints : []).filter((item) => {
+          if (item.protection_type !== 'cultural_heritage') return true;
+          const source = String(item.source || '').toLowerCase();
+          return !source.includes('discovery-only') && !source.includes('scrape')
+            && coverage.cultural_heritage === 'covered' && item.licence_reviewed === true;
+        });
+        const records = publishedRecords.map((item) => {
           const title = item.source_label || item.act_reference || item.category || typeLabel(item.protection_type);
           const url = Core.safeHttpUrl(item.source_url);
           const sourceLink = url
@@ -1323,11 +1395,19 @@
               ? tr('Area overlap is unavailable because the source geometry is invalid.')
               : tr('Point record; area overlap is not applicable.')
             : `${Core.formatNumber(Number(item.overlap_ratio) * 100, 1)}%`;
+          const relation = item.spatial_relation === 'within_distance' && item.distance_m != null
+            ? `${tr('within')} ${Core.formatNumber(item.distance_m, 0)} m`
+            : item.spatial_relation;
           return `<article class="parcel-protection-record"><h4>${esc(title)}</h4>${rows([
             [tr('Protection type'), text(typeLabel(item.protection_type))],
             [tr('Legal category'), text(item.category)],
             [tr('Act or decree'), text(item.act_reference)],
             [tr('Parcel overlap'), text(overlap)],
+            [tr('Parcel relation'), text(relation)],
+            [tr('Distance'), item.distance_m == null ? null : `${Core.formatNumber(item.distance_m, 1)} m`],
+            [tr('Distance method'), text(item.distance_method)],
+            [tr('Geometry type'), text(item.geometry_type)],
+            [tr('Geometry precision'), text(item.geometry_precision)],
             [tr('Source'), text(item.source)],
             [tr('Source record'), sourceLink],
           ])}${item.is_binding === false ? note(tr('Catalogue record; not a binding constraint.')) : ''}</article>`;
@@ -1336,9 +1416,9 @@
           ['landscape', tr('Landscape source coverage')],
           ['cultural_heritage', tr('Cultural heritage source coverage')],
         ].map(([type, label]) => [label, text(coverageText(type))]);
-        const noMatch = records
+        const noMatch = records.length
           ? ''
-          : note(tr('No intersecting source records were returned. Check the coverage status above before interpreting this as no constraint.'));
+          : note(tr('No reviewed source records are available. Check coverage before interpreting this as no constraint.'));
         const truncated = data.truncated
           ? note(tr('More than 100 source records intersect this parcel; the list is truncated.'))
           : '';
@@ -1452,6 +1532,18 @@
           ? (item.class_name_it || item.class_name_en || item.class_code)
           : (item.class_name_en || item.class_name_it || item.class_code);
         const distribution = Array.isArray(data.distribution) ? data.distribution : [];
+        const urbanAtlas = data.urban_atlas || block.urban_atlas || null;
+        const atlasVersion = (urbanAtlas && (urbanAtlas.dataset_version || urbanAtlas.version)) || block.urban_atlas_version || (urbanAtlas ? block.dataset_version : null);
+        const atlasState = urbanAtlas && (urbanAtlas.status || (urbanAtlas.available === true ? 'available' : null));
+        const atlasNote = atlasVersion || urbanAtlas
+          ? rows([
+            [tr('Urban Atlas'), atlasVersion || (atlasState === 'available' ? tr('Available') : tr('Unavailable'))],
+            [tr('Urban Atlas scope'), urbanAtlas && (urbanAtlas.scope || urbanAtlas.spatial_resolution)],
+            [tr('Urban Atlas reference year'), urbanAtlas && urbanAtlas.reference_year],
+          ]) + (atlasState && atlasState !== 'available'
+            ? note(tr('Urban Atlas coverage is unavailable for this location; no class share is reported.'))
+            : '')
+          : note(tr('Urban Atlas coverage is not available for this location.'));
         const otherClasses = distribution.length > 1
           ? `<details class="parcel-land-cover-distribution"><summary>${esc(tr('Other mapped classes'))}</summary><ul>${distribution.slice(1, 6).map((item) => `<li>${esc(item.class_code)} · ${esc(className(item))}: ${Core.formatNumber(item.share_of_parcel_pct, 1)}%</li>`).join('')}</ul></details>`
           : '';
@@ -1463,7 +1555,7 @@
             [tr('Class code'), data.class_code],
             [tr('Share of parcel'), data.class_share_of_parcel_pct == null ? null : `${Core.formatNumber(data.class_share_of_parcel_pct, 1)}%`],
             [tr('Mapped coverage'), data.coverage_pct == null ? null : `${Core.formatNumber(data.coverage_pct, 1)}%`],
-          ])}${otherClasses}${note(tr('CLC 2018 has a 25 ha minimum mapping unit and a 100 m minimum width; this is broad land-cover context, not a parcel survey or building classification.'))}`,
+          ])}${atlasNote}${otherClasses}${note(tr('CLC 2018 has a 25 ha minimum mapping unit and a 100 m minimum width; this is broad land-cover context, not a parcel survey or building classification.'))}`,
         };
       },
     },
@@ -1508,6 +1600,11 @@
           meta,
           body: `${rows([
             [tr('Mapped OSM buildings'), Core.formatNumber(data.building_count, 0)],
+            [tr('Residential buildings'), data.residential_building_count == null ? null : Core.formatNumber(data.residential_building_count, 0)],
+            [tr('Other buildings'), data.other_building_count == null ? null : Core.formatNumber(data.other_building_count, 0)],
+            [tr('Unclassified buildings'), data.unclassified_building_count == null
+              ? Core.formatNumber(data.building_count, 0)
+              : Core.formatNumber(data.unclassified_building_count, 0)],
             [tr('Footprint area inside parcel'), `${Core.formatNumber(data.footprint_area_sqm, 1)} m²`],
             [tr('Parcel area covered by footprints'), `${Core.formatNumber(data.coverage_pct, 2)}%`],
           ])}${note(tr('OpenStreetMap building footprints are community mapped; coverage may be incomplete. Areas are clipped to the parcel, and overlapping polygons are counted once.'))}`,
@@ -1520,6 +1617,77 @@
             title: ctx.tr('OSM footprint count; mapped coverage may be incomplete.'),
           });
         }
+      },
+    },
+
+    {
+      id: 'rooftop-solar', tab: 'energy', icon: 'solar-panel', title: 'Building rooftop PV screening', lazy: true,
+      load: readModelOrUnavailable,
+      render: (readModel, ctx) => {
+        const { tr } = ctx;
+        const block = readModel && readModel.blocks && readModel.blocks.rooftop_solar
+          ? readModel.blocks.rooftop_solar : readModel;
+        const data = block && block.data ? block.data : block;
+        const meta = block ? {
+          source: block.source || data.source,
+          dataset_version: block.dataset_version || data.dataset_version,
+          updated_at: block.updated_at || data.updated_at,
+          spatial_resolution: block.spatial_resolution || tr('building'),
+          match_method: block.match_method || data.match_method,
+        } : null;
+        if (!block || block.available !== true || !data || !Array.isArray(data.buildings)) {
+          return { ...unavailable(tr('Building rooftop PV screening is unavailable; municipal solar is a separate area-level estimate.')), meta };
+        }
+        if (!data.buildings.length) return { ...unavailable(tr('No mapped building footprints are available for rooftop screening.')), meta };
+        const range = (item, suffix, digits = 0) => {
+          const min = Core.toNumber(item && item.min);
+          const max = Core.toNumber(item && item.max);
+          return min === null || max === null ? null : `${Core.formatNumber(min, digits)}–${Core.formatNumber(max, digits)} ${suffix}`;
+        };
+        const cards = data.buildings.map((building, index) => {
+          const id = building.building_id || building.id || tr('Building {n}', { n: index + 1 });
+          if (building.available !== true) {
+            return `<article class="parcel-record parcel-rooftop-building"><h4>${esc(id)}</h4>${note(tr('Rooftop screening unavailable for this building.'))}</article>`;
+          }
+          const orientation = building.roof_orientation || {};
+          const assumptions = [orientation.basis, building.orientation_basis, ...(Array.isArray(building.assumptions) ? building.assumptions : [])].filter(Boolean);
+          const uncertainty = Array.isArray(building.uncertainty) ? building.uncertainty : [];
+          const economics = building.economics || {};
+          const chart = rooftopCashFlowBandSvg(economics.cash_flows_low, economics.cash_flows_high, tr('20-year cumulative cash flow screening range for {building}', { building: id }));
+          const cacheNote = building.pvgis_cache_status === 'stale_fallback'
+            ? note(tr('PVGIS is using a stale cached estimate because the current lookup failed.'))
+            : '';
+          return `<article class="parcel-record parcel-rooftop-building"><h4>${esc(id)}</h4>${rows([
+            [tr('Footprint area'), building.footprint_area_sqm == null ? null : `${Core.formatNumber(building.footprint_area_sqm, 1)} m²`],
+            [tr('Screened capacity range'), range(building.capacity_range_kwp, 'kWp', 1)],
+            [tr('Annual yield range'), range(building.annual_yield_range_kwh, 'kWh/year', 0)],
+            [tr('Roof orientation'), orientation.value == null ? tr('Not observed') : text(orientation.value)],
+            [tr('Illustrative upfront cost'), range(economics.installation_cost_eur, '€', 0)],
+            [tr('Illustrative net present value'), range(economics.npv_eur, '€', 0)],
+            [tr('Illustrative levelized cost'), range(economics.lcoe_eur_per_kwh, '€/kWh', 3)],
+            [tr('Illustrative simple payback'), range(economics.simple_payback_years, tr('years'), 1)],
+          ])}${chart}${cacheNote}${assumptions.length ? note(`${esc(tr('Screening assumptions'))}: ${assumptions.map(esc).join('; ')}`) : ''}${uncertainty.length ? note(`${esc(tr('Uncertainty'))}: ${uncertainty.map(esc).join('; ')}`) : ''}</article>`;
+        }).join('');
+        const total = data.total || {};
+        const totalEconomics = total.economics || {};
+        const economicAssumptions = data.assumptions || {};
+        const economicAssumptionNote = economicAssumptions.economic_assumption_source
+          ? note(`${esc(tr('Economic assumptions'))}: ${esc(tr(economicAssumptions.economic_assumption_source))} · ${esc(tr('Parameter set version'))}: ${esc(economicAssumptions.economic_assumption_set_version || '')} · ${esc(tr('Reference date'))}: ${esc(economicAssumptions.economic_assumption_reference_date || '')}${economicAssumptions.replacement_assumption ? ` · ${esc(tr(economicAssumptions.replacement_assumption))}` : ''}`)
+          : '';
+        const totalSummary = rows([
+          [tr('Mapped building footprints'), Core.formatNumber(data.building_count, 0)],
+          [tr('Buildings with screening results'), Core.formatNumber(data.included_building_count, 0)],
+          [tr('Buildings without screening results'), Core.formatNumber(data.unavailable_building_count, 0)],
+          [tr('Combined screened capacity range'), range(total.capacity_kwp, 'kWp', 1)],
+          [tr('Combined annual production range'), range(total.annual_production_kwh, 'kWh/year', 0)],
+          [tr('Combined illustrative upfront cost'), range(totalEconomics.installation_cost_eur, '€', 0)],
+          [tr('Combined illustrative net present value'), range(totalEconomics.npv_eur, '€', 0)],
+          [tr('Combined illustrative levelized cost'), range(totalEconomics.lcoe_eur_per_kwh, '€/kWh', 3)],
+          [tr('Combined illustrative simple payback'), range(totalEconomics.simple_payback_years, tr('years'), 1)],
+        ]);
+        const totalChart = rooftopCashFlowBandSvg(totalEconomics.cash_flows_low, totalEconomics.cash_flows_high, tr('20-year combined cumulative cash flow screening range'));
+        const truncatedNote = data.truncated ? note(tr('Only the largest mapped footprints are included in this response.')) : '';
+        return { badge: data.buildings.length, meta, body: `${totalSummary}${totalChart}${cards}${economicAssumptionNote}${truncatedNote}${note(tr('Ranges use mapped footprint area and screening assumptions. Roof pitch, shading and orientation are not observed unless stated; this is not an installation design.'))}` };
       },
     },
 
@@ -1921,6 +2089,15 @@
         const bars = brackets.length
           ? `<div class="parcel-bars" role="list" aria-label="${esc(tr('Taxpayers by income bracket'))}">${brackets.map((row) => `<div class="parcel-bar-row" role="listitem"><span>${esc(row.label)}</span><div class="parcel-bar-track"><div class="parcel-bar" style="width:${row.pct ?? 0}%"></div></div><span>${row.pct === null ? '—' : `${esc(Core.formatNumber(row.pct, 1))}%`}</span></div>`).join('')}</div>`
           : '';
+        const median = data.estimated_median_income || null;
+        const medianValue = median && median.status === 'bounded'
+          ? `€ ${Core.formatNumber(median.lower_eur)}–€ ${Core.formatNumber(median.upper_eur)}`
+          : median && median.status === 'point' && median.value_eur != null
+            ? `€ ${Core.formatNumber(median.value_eur)}`
+            : tr('Not identifiable from the available grouped brackets');
+        const medianHelp = median
+          ? note(`${esc(tr(median.method || 'Grouped income bracket bounds'))}${median.reference_year ? ` · ${esc(tr('Reference year'))}: ${esc(median.reference_year)}` : ''}${median.reason ? ` · ${esc(tr(median.reason))}` : ''}`)
+          : '';
         return {
           meta: { source: data.source, dataset_version: data.dataset_version, spatial_resolution: tr('municipality') },
           body: `${rows([
@@ -1932,10 +2109,11 @@
             [averageLabel('Province average', 'province'), averageValue('province', null)],
             [averageLabel('Region average', 'region'), averageValue('region', null)],
             [averageLabel('National average', 'nation'), averageValue('nation', null)],
+            [tr('Estimated median income'), medianValue],
             [tr('Estimated income inequality (Gini)'), inequality.grouped_gini_estimate != null
               ? `${Core.formatNumber(inequality.grouped_gini_estimate, 3)}`
               : null],
-          ])}${averageBars}${bars}${inequality.grouped_gini_estimate != null
+          ])}${medianHelp}${averageBars}${bars}${inequality.grouped_gini_estimate != null
             ? note(tr('Grouped Gini estimate on a 0–1 scale from eight income brackets. The lowest bracket is represented by €0 and the open-ended top bracket by €150,000; within-bracket inequality is not observed.'))
             : ''}`,
         };
@@ -2011,8 +2189,26 @@
         if (!summary) return unavailable(tr('No census section is available for this parcel.'));
         const r = summary.ratios;
         const modelled = population && (population.confidence != null || population.spatial_resolution);
+        const distribution = (title, items) => {
+          if (!Array.isArray(items) || !items.length) return '';
+          return `<details class="parcel-census-distribution"><summary>${esc(tr(title))}</summary><div class="parcel-rows">${items.map((item) => {
+            const count = Core.toNumber(item.count);
+            const share = Core.toNumber(item.share ?? item.pct);
+            const percentage = share === null ? null : `${Core.formatNumber(share <= 1 ? share * 100 : share, 1)}%`;
+            return `<div class="parcel-row"><span>${esc(tr(item.label || item.name || 'Unlabelled category'))}</span><strong>${count === null ? '—' : Core.formatNumber(count)}${percentage ? ` · ${esc(percentage)}` : ''}</strong></div>`;
+          }).join('')}</div>${note(tr('Counts describe the census section containing the parcel, not this parcel or household.'))}</details>`;
+        };
+        const censusProperties = data.properties || {};
+        const education = distribution(
+          'Education distribution (Census 2021)',
+          censusProperties.education_distribution || Core.censusEducationDistribution(censusProperties),
+        );
+        const householdSize = distribution(
+          'Household-size distribution (Census 2021)',
+          censusProperties.household_size_distribution || Core.censusHouseholdSizeDistribution(censusProperties),
+        );
         return {
-          meta: { ...(population || {}), source: (population && population.source) || 'ISTAT Basi Territoriali 2021 via aecs4u-stats' },
+          meta: { ...(population || {}), source: (population && population.source) || data.source || 'ISTAT Basi Territoriali 2021 via aecs4u-stats', spatial_resolution: tr('census section') },
           body: `${rows([
             [tr('Census section 2021'), summary.section ? text(summary.section) : null],
             [tr('Residents'), summary.population != null ? Core.formatNumber(summary.population) : null],
@@ -2027,7 +2223,7 @@
             [tr('Foreign residents'), Core.isPresent(r.foreign_resident_share) ? Core.formatRatio(r.foreign_resident_share) : null],
             [tr('Vacant dwellings'), Core.isPresent(r.vacancy_rate) ? Core.formatRatio(r.vacancy_rate) : null],
             [tr('Household size'), Core.isPresent(r.avg_household_size) ? Core.formatNumber(r.avg_household_size, 2) : null],
-          ])}${modelled ? note(tr('Modelled values: they are estimates for the census section, not observations of this parcel.')) : ''}${censusAgePyramid(data, tr)}`,
+          ])}${modelled ? note(tr('Modelled values: they are estimates for the census section, not observations of this parcel.')) : ''}${censusAgePyramid(data, tr)}${education}${householdSize}`,
         };
       },
     },
@@ -2089,6 +2285,169 @@
         const meta = { source: data && data.source };
         if (!data || !data.total || !entries.length) return { ...empty(tr('No point of interest found within {km} km.', { km: POI_RADIUS_KM })), meta };
         return { badge: data.total, meta, body: rows(entries.map(([category, list]) => [tr(category), String(list.length)])) };
+      },
+    },
+
+    {
+      id: 'documents', tab: 'data', icon: 'file-pdf', title: 'Documents', lazy: true,
+      load: async (ctx) => {
+        const [catalogue, archive, readModel] = await Promise.all([
+          ctx.fetchJson(`${API}/documents/types`),
+          ctx.reference
+            ? ctx.fetchJson(`${API}/documents?${new URLSearchParams({ parcel_reference: ctx.reference })}`)
+            : Promise.resolve({ ok: true, data: { items: [] } }),
+          readModelOrUnavailable(ctx),
+        ]);
+        const rooftop = readModel && readModel.blocks && readModel.blocks.rooftop_solar;
+        return {
+          types: catalogue.ok && catalogue.data && catalogue.data.types || [],
+          items: archive.ok && archive.data && archive.data.items || [],
+          authRequired: archive.status === 401,
+          catalogueAvailable: catalogue.ok,
+          buildings: rooftop && rooftop.available === true && rooftop.data && Array.isArray(rooftop.data.buildings)
+            ? rooftop.data.buildings.filter((item) => item.available === true) : [],
+        };
+      },
+      render: (data, ctx) => {
+        const { tr } = ctx;
+        if (!data || !data.catalogueAvailable) return unavailable(tr('Document catalogue is temporarily unavailable.'));
+        const confirmed = view.confirmedValuation || {};
+        const inputField = (name, label, value = '', type = 'text') => `<label>${esc(tr(label))}<input class="parcel-input" data-document-input="${esc(name)}" type="${type}" value="${esc(value)}"${type === 'number' ? ' min="0.1" step="0.1"' : ''}></label>`;
+        const recordedAreas = confirmed.accessory_areas_sqm || {};
+        const recordedOnly = confirmed.recorded_only || {};
+        const optionalAreaField = (name, label) => `<label>${esc(tr(label))}<input class="parcel-input" data-document-input="${name}" type="number" min="0" step="0.1" value="${esc(recordedAreas[name] ?? '')}"></label>`;
+        const forms = data.types.map((spec) => {
+          const fields = spec.id === 'stima-valore'
+            ? inputField('surface_sqm', 'Confirmed surface (m²)', confirmed.surface_sqm || '', 'number')
+              + `<label>${esc(tr('Surface basis'))}<select class="parcel-input" data-document-input="surface_basis"><option value="">${esc(tr('Choose the surface basis'))}</option>${['commercial', 'net', 'gross'].map((value) => `<option value="${value}"${confirmed.surface_basis === value ? ' selected' : ''}>${esc(tr(value === 'commercial' ? 'Commercial surface' : value === 'net' ? 'Net surface' : 'Gross surface'))}</option>`).join('')}</select></label>`
+              + inputField('property_type', 'OMI property type code', confirmed.property_type || '')
+              + inputField('zone', 'OMI zone', confirmed.zone || '')
+              + inputField('conservation_state', 'OMI conservation state', confirmed.conservation_state || '')
+              + `<fieldset class="parcel-document-recorded"><legend>${esc(tr('Recorded for review only'))}</legend>`
+              + optionalAreaField('balcony_sqm', 'Balcony (m²)')
+              + optionalAreaField('terrace_sqm', 'Terrace (m²)')
+              + optionalAreaField('garden_sqm', 'Garden (m²)')
+              + optionalAreaField('cellar_sqm', 'Cellar (m²)')
+              + optionalAreaField('attic_sqm', 'Attic (m²)')
+              + `<label>${esc(tr('Floor'))}<input class="parcel-input" data-document-input="floor" type="number" step="1" value="${esc(recordedOnly.floor ?? '')}"></label>`
+              + `<label>${esc(tr('Lift'))}<select class="parcel-input" data-document-input="lift"><option value="">—</option><option value="yes"${recordedOnly.lift === 'yes' ? ' selected' : ''}>${esc(tr('Yes'))}</option><option value="no"${recordedOnly.lift === 'no' ? ' selected' : ''}>${esc(tr('No'))}</option></select></label></fieldset>`
+              + `<label class="parcel-document-confirm"><input type="checkbox" data-document-input="confirmed"${confirmed.confirmed_at ? ' checked' : ''}> ${esc(tr('I confirm these valuation inputs'))}</label>`
+            : spec.id === 'fotovoltaico'
+              ? `<label>${esc(tr('Building identifier'))}<select class="parcel-input" data-document-input="building_id"><option value="">${esc(tr('Choose a mapped building'))}</option>${data.buildings.map((building) => {
+                const id = String(building.building_id || building.id || '');
+                return id ? `<option value="${esc(id)}">${esc(id)} · ${Core.formatNumber(building.footprint_area_sqm, 1)} m²</option>` : '';
+              }).join('')}</select></label>` : '';
+          const initialInputs = spec.id === 'stima-valore' ? confirmed : {};
+          const missing = spec.required_inputs.filter((key) => {
+            if (key === 'confirmed') return !initialInputs.confirmed_at;
+            return !(key in initialInputs) || initialInputs[key] === '';
+          });
+          const requiredMessage = missing.length
+            ? note(tr('Required inputs missing: {items}', { items: missing.map((key) => tr(key === 'confirmed' ? 'explicit confirmation' : key === 'surface_sqm' ? 'surface' : key === 'surface_basis' ? 'surface basis' : key === 'building_id' ? 'building' : key === 'property_type' ? 'property type' : key === 'conservation_state' ? 'conservation state' : key)).join(', ') }))
+            : '';
+          return `<article class="parcel-record parcel-document-type" data-document-type="${esc(spec.id)}">
+            <h4>${esc(spec.title)} <small>${esc(spec.page_range || '')}</small></h4>
+            <p>${esc(spec.purpose)}</p>
+            <p class="parcel-document-limits">${esc(spec.limits)}</p>
+            <p><small>${esc(spec.audience || '')}</small></p>
+            <a href="/documents/${encodeURIComponent(spec.id)}">${esc(tr('Purpose, inputs and limits'))}</a>
+            <div data-document-missing>${requiredMessage}</div>
+            ${fields ? `<div class="parcel-form" data-document-form="${esc(spec.id)}">${fields}</div>` : ''}
+            <button type="button" class="secondary-action" data-document-generate="${esc(spec.id)}"${data.authRequired || !ctx.reference || missing.length ? ' disabled' : ''}>${esc(tr('Generate and archive'))}</button>
+            <p class="parcel-document-status" role="status" aria-live="polite"></p>
+          </article>`;
+        }).join('');
+        const archives = data.items.map((item) => {
+          const snapshot = item.snapshot || {};
+          const estimate = snapshot.confirmed_valuation;
+          const figures = estimate
+            ? `${Core.formatCurrency(estimate.sale_min_eur)}–${Core.formatCurrency(estimate.sale_max_eur)}`
+            : snapshot.area_sqm == null ? '' : `${Core.formatNumber(snapshot.area_sqm, 1)} m²`;
+          return `<article class="parcel-record parcel-document-archive" data-archive-id="${Number(item.id)}">
+            <h4>${esc(item.title)} <small>${esc(item.report_id)}</small></h4>
+            ${rows([[tr('Created'), item.created_at ? text(item.created_at) : null], [tr('Snapshot figures'), figures || null]])}
+            <a href="${API}/documents/${Number(item.id)}/pdf">${esc(tr('Download PDF'))}</a>
+            <button type="button" class="secondary-action" data-document-delete="${Number(item.id)}">${esc(tr('Delete from archive'))}</button>
+          </article>`;
+        }).join('');
+        return {
+          badge: data.items.length,
+          meta: { source: tr('Land Registry document archive'), spatial_resolution: tr('user-scoped') },
+          body: `${data.authRequired ? note(`${esc(tr('Sign in to generate documents or view your archive.'))} <a href="/auth/login?next=%2Fmap">${esc(tr('Sign in'))}</a>`) : ''}`
+            + `<div class="parcel-document-catalogue">${forms}</div>`
+            + `<h3>${esc(tr('My parcel documents ({n})', { n: data.items.length }))}</h3>${archives || note(tr('No documents have been archived for this parcel.'))}`,
+        };
+      },
+      bind: (el, initialData, ctx) => {
+        if (el.dataset.documentsBound === 'true') return;
+        el.dataset.documentsBound = 'true';
+        const updateGenerateAvailability = (card) => {
+          if (!card) return;
+          const type = card.dataset.documentType;
+          const spec = initialData.types.find((item) => item.id === type);
+          if (!spec) return;
+          const inputs = {};
+          card.querySelectorAll('[data-document-input]').forEach((input) => {
+            if (input.type === 'checkbox') inputs[input.dataset.documentInput] = input.checked;
+            else if (input.value !== '') inputs[input.dataset.documentInput] = input.value;
+          });
+          const missing = spec.required_inputs.filter((key) => inputs[key] == null || inputs[key] === '' || (key === 'confirmed' && inputs[key] !== true));
+          const button = card.querySelector('[data-document-generate]');
+          const message = card.querySelector('[data-document-missing]');
+          if (button) button.disabled = data.authRequired || !ctx.reference || missing.length > 0;
+          if (message) message.innerHTML = missing.length
+            ? note(tr('Required inputs missing: {items}', { items: missing.map((key) => tr(key === 'confirmed' ? 'explicit confirmation' : key === 'surface_sqm' ? 'surface' : key === 'surface_basis' ? 'surface basis' : key === 'building_id' ? 'building' : key === 'property_type' ? 'property type' : key === 'conservation_state' ? 'conservation state' : key)).join(', ') }))
+            : '';
+        };
+        el.addEventListener('input', (event) => updateGenerateAvailability(event.target.closest('[data-document-type]')));
+        el.addEventListener('change', (event) => updateGenerateAvailability(event.target.closest('[data-document-type]')));
+        el.addEventListener('click', async (event) => {
+          const generate = event.target.closest('[data-document-generate]');
+          const remove = event.target.closest('[data-document-delete]');
+          if (generate) {
+            const type = generate.dataset.documentGenerate;
+            const card = generate.closest('[data-document-type]');
+            const status = card.querySelector('.parcel-document-status');
+            const inputs = {};
+            card.querySelectorAll('[data-document-input]').forEach((input) => {
+              if (input.type === 'checkbox') inputs[input.dataset.documentInput] = input.checked;
+              else if (input.value !== '') inputs[input.dataset.documentInput] = input.value;
+            });
+            if (inputs.surface_sqm !== undefined) inputs.surface_sqm = Number(inputs.surface_sqm);
+            status.textContent = tr('Generating document…');
+            generate.disabled = true;
+            const result = await ctx.postJson(`${API}/documents/${encodeURIComponent(type)}/${encodeURIComponent(ctx.reference)}`, {
+              inputs,
+              idempotency_key: `${type}-${ctx.reference}-${Date.now()}`,
+            });
+            if (!ctx.isCurrent()) return;
+            if (!result.ok) {
+              status.textContent = result.data && result.data.detail || tr('The document could not be generated. Check the required inputs.');
+              generate.disabled = false;
+              return;
+            }
+            const refreshed = await view.sections.get('documents').section.load(ctx);
+            if (!ctx.isCurrent()) return;
+            view.data.set('documents', refreshed);
+            paint(el, view.sections.get('documents').section, view.sections.get('documents').section.render(refreshed, ctx), ctx);
+            return;
+          }
+          if (remove) {
+            const id = Number(remove.dataset.documentDelete);
+            remove.disabled = true;
+            const response = await fetch(`${API}/documents/${id}`, { method: 'DELETE', headers: { Accept: 'application/json' } });
+            if (!ctx.isCurrent()) return;
+            if (!response.ok) {
+              remove.disabled = false;
+              remove.closest('.parcel-document-archive').querySelector('h4').append(` · ${tr('Delete failed')}`);
+              return;
+            }
+            const refreshed = await view.sections.get('documents').section.load(ctx);
+            if (!ctx.isCurrent()) return;
+            view.data.set('documents', refreshed);
+            paint(el, view.sections.get('documents').section, view.sections.get('documents').section.render(refreshed, ctx), ctx);
+          }
+        });
       },
     },
 
@@ -2501,18 +2860,7 @@
       return `<section class="parcel-omi-units"><h3>${esc(tr('OMI estimate by SISTER unit'))}</h3>${note(tr('No SISTER building or land units are available for this parcel.'))}</section>`;
     }
     const valuation = Core.estimateOmiUnits(units, allQuotes, zoneMatch);
-    if (valuation.valued_unit_count) {
-      ctx.setStat('price', `${Core.formatCurrency(valuation.value_min)} – ${Core.formatCurrency(valuation.value_max)}`);
-    }
-    const summary = valuation.valued_unit_count
-      ? `<div id="parcelOmiAutomaticSummary" class="parcel-estimate parcel-omi-automatic-estimate"><span>${esc(tr('OMI estimate for SISTER buildings'))}</span>`
-        + `<strong>${esc(Core.formatCurrency(valuation.value_min))} – ${esc(Core.formatCurrency(valuation.value_max))}</strong>`
-        + `<small>${esc(tr('Central estimate'))}: ${esc(Core.formatCurrency(valuation.value_estimate))}</small>`
-        + note(valuation.valued_unit_count === units.length
-          ? tr('Based on {n} SISTER building units.', { n: valuation.valued_unit_count })
-          : tr('Only {valued} of {total} SISTER building units have usable OMI data; unvalued units are excluded.', { valued: valuation.valued_unit_count, total: units.length }))
-        + `</div>`
-      : `<div id="parcelOmiAutomaticSummary" class="parcel-estimate parcel-omi-automatic-estimate" hidden></div>`;
+    const summary = `<div id="parcelOmiAutomaticSummary" class="parcel-estimate parcel-omi-automatic-estimate" hidden aria-live="polite"></div>`;
     const optionsFor = (selectedIndex) => {
       const visibleQuotes = quotes.slice(0, 80).map((quote, index) => ({ quote, index }));
       if (selectedIndex >= 0 && !visibleQuotes.some((item) => item.index === selectedIndex)) {
@@ -2552,10 +2900,12 @@
         ])}
         <div class="parcel-form">
           <label>${esc(tr('OMI zone and property type'))}<select class="parcel-input" data-omi-unit-quote>${optionsFor(selectedIndex)}</select></label>
+          <label>${esc(tr('Surface basis'))}<select class="parcel-input" data-omi-unit-basis><option value="">${esc(tr('Choose the surface basis'))}</option><option value="commercial">${esc(tr('Commercial surface'))}</option><option value="net">${esc(tr('Net surface'))}</option><option value="gross">${esc(tr('Gross surface'))}</option></select></label>
           <label>${esc(tr('Surface used for the estimate (m²)'))}<input class="parcel-input" data-omi-unit-area type="number" inputmode="decimal" min="1" step="0.1" value="${esc(area)}" placeholder="${esc(tr('e.g. 100'))}"></label>
         </div>
         ${note(matchNote)}${note(areaNote)}
         <div class="parcel-estimate parcel-omi-unit-result" data-omi-unit-result aria-live="polite"></div>
+        <button type="button" class="secondary-action" data-omi-unit-confirm disabled>${esc(tr('Confirm this unit'))}</button>
       </article>`;
     }).join('');
     const landRecords = land.length
@@ -2567,7 +2917,7 @@
       ])}</article>`).join('')}${note(tr('Land is listed separately. Building OMI quotes do not provide a land valuation for this record.'))}</div>`
       : '';
     return `<section class="parcel-omi-units"><h3>${esc(tr('OMI estimate by SISTER unit'))}</h3>${summary}`
-      + (units.length ? note(tr('SISTER calculates building ranges from the cadastral category, selected OMI condition and recorded surface; missing residential surface can use the documented cadastral-consistency proxy.')) : '')
+      + (units.length ? note(tr('SISTER category and recorded or proxy surface provide suggestions only. Confirm each unit after checking its category, quote and surface basis.')) : '')
       + buildingCards + landRecords + `</section>`;
   }
 
@@ -2579,27 +2929,54 @@
     const quotes = allValidQuotes.slice(0, 80);
     const select = el.querySelector('#parcelOmiQuote');
     const areaInput = el.querySelector('#parcelOmiArea');
+    const basisInput = el.querySelector('#parcelOmiSurfaceBasis');
+    const confirmEstimateButton = el.querySelector('#parcelOmiConfirmEstimate');
     const quoteRows = el.querySelector('#parcelOmiQuoteRows');
     const estimate = el.querySelector('#parcelOmiEstimate');
     const history = el.querySelector('#parcelOmiHistory');
-    if (!select || !areaInput || !quoteRows || !estimate || !history || !quotes.length) return;
+    if (!select || !areaInput || !basisInput || !confirmEstimateButton || !quoteRows || !estimate || !history || !quotes.length) return;
     let estimateTimer = null;
     let estimateToken = 0;
     let historyToken = 0;
     const current = () => select.value === '' ? null : (quotes[Number(select.value)] || null);
     const alive = () => ctx.isCurrent();
+    let manualConfirmed = false;
+    view.confirmedValuation = null;
+
+    function updateDocumentSnapshots(live = view.confirmedValuation) {
+      const target = el.querySelector('#parcelOmiDocumentSnapshots');
+      if (!target) return;
+      const archived = (data.archivedDocuments || []).filter((item) => item.snapshot && item.snapshot.confirmed_valuation);
+      if (!archived.length) {
+        target.innerHTML = '';
+        return;
+      }
+      target.innerHTML = `<h4>${esc(tr('Stored valuation snapshots'))}</h4>${archived.map((item) => {
+        const frozen = item.snapshot.confirmed_valuation;
+        const frozenMin = Core.toNumber(frozen.sale_min_eur);
+        const frozenMax = Core.toNumber(frozen.sale_max_eur);
+        const archivedRange = frozenMin === null || frozenMax === null ? tr('Not available') : `${Core.formatCurrency(frozenMin)}–${Core.formatCurrency(frozenMax)}`;
+        const liveMin = Core.toNumber(live && live.sale_min_eur);
+        const liveMax = Core.toNumber(live && live.sale_max_eur);
+        const comparison = liveMin === null || liveMax === null || frozenMin === null || frozenMax === null
+          ? ''
+          : Math.abs(liveMin - frozenMin) < 0.01 && Math.abs(liveMax - frozenMax) < 0.01
+            ? tr('Live confirmed estimate matches this document.')
+            : tr('Live confirmed estimate differs from this document.');
+        const documentDate = Core.formatDateTime(item.created_at) || item.report_id;
+        return `<p class="parcel-document-snapshot"><strong>${esc(tr('From document {date}', { date: documentDate }))}</strong>: ${esc(archivedRange)}`
+          + `${liveMin === null || liveMax === null ? '' : `<br>${esc(tr('Live confirmed estimate'))}: ${esc(`${Core.formatCurrency(liveMin)}–${Core.formatCurrency(liveMax)}`)}`}`
+          + `${comparison ? ` · ${esc(comparison)}` : ''}</p>`;
+      }).join('')}`;
+    }
 
     function showUnitEstimates() {
-      let totalMin = 0;
-      let totalMax = 0;
-      let totalMid = 0;
-      let totalUnits = 0;
-      let valuedUnits = 0;
       el.querySelectorAll('[data-omi-unit-card]').forEach((card) => {
         const quoteSelect = card.querySelector('[data-omi-unit-quote]');
+        const basisSelect = card.querySelector('[data-omi-unit-basis]');
         const unitArea = card.querySelector('[data-omi-unit-area]');
         const result = card.querySelector('[data-omi-unit-result]');
-        if (!quoteSelect || !unitArea || !result) return;
+        if (!quoteSelect || !basisSelect || !unitArea || !result) return;
         const quote = quoteSelect.value === '' ? null : allValidQuotes[Number(quoteSelect.value)];
         let range = quote ? Core.estimateOmiRange(quote, unitArea.value) : null;
         let midpoint = range ? (range.min + range.max) / 2 : null;
@@ -2616,33 +2993,41 @@
             sourceNote = tr('Municipality-wide quote range across {n} zones', { n: zoneCount });
           }
         }
-        if (range) {
-          totalMin += range.min;
-          totalMax += range.max;
-          totalMid += midpoint;
-          valuedUnits += 1;
-        }
-        totalUnits += 1;
+        card.dataset.suggestedMin = range ? String(range.min) : '';
+        card.dataset.suggestedMax = range ? String(range.max) : '';
+        card.dataset.suggestedMid = range && midpoint != null ? String(midpoint) : '';
+        card.dataset.suggestedSource = sourceNote;
+        const confirmed = card.dataset.confirmed === 'true';
+        const confirmButton = card.querySelector('[data-omi-unit-confirm]');
+        if (confirmButton) confirmButton.disabled = !quote || !basisSelect.value || !range;
+        if (quote && basisSelect.value) card.dataset.suggestedSource = `${sourceNote} · ${tr('Surface basis')}: ${tr(basisSelect.value)}`;
         result.innerHTML = range
-          ? `<span>${esc(tr('Indicative value'))}</span><strong>${esc(Core.formatCurrency(range.min))} – ${esc(Core.formatCurrency(range.max))}</strong><small>${esc(sourceNote)}</small>`
+          ? confirmed
+            ? `<span>${esc(tr('Confirmed unit estimate'))}</span><strong>${esc(Core.formatCurrency(range.min))} – ${esc(Core.formatCurrency(range.max))}</strong><small>${esc(sourceNote)}</small>`
+            : `<span>${esc(tr('Suggested unit range; confirm this unit to include it'))}</span><strong>${esc(Core.formatCurrency(range.min))} – ${esc(Core.formatCurrency(range.max))}</strong><small>${esc(sourceNote)}</small>`
           : `<span>${esc(!quote ? tr('Choose an OMI quote to estimate this unit.') : tr('Enter a valid surface to compute the estimate.'))}</span>`;
       });
+      updateConfirmedUnits();
+    }
+
+    function updateConfirmedUnits() {
       const summary = el.querySelector('#parcelOmiAutomaticSummary');
-      if (summary) {
-        if (valuedUnits) {
-          summary.hidden = false;
-          summary.innerHTML = `<span>${esc(tr('OMI estimate for SISTER buildings'))}</span>`
-            + `<strong>${esc(Core.formatCurrency(totalMin))} – ${esc(Core.formatCurrency(totalMax))}</strong>`
-            + `<small>${esc(tr('Central estimate'))}: ${esc(Core.formatCurrency(totalMid))}</small>`
-            + note(valuedUnits === totalUnits
-              ? tr('Based on {n} SISTER building units.', { n: valuedUnits })
-              : tr('Only {valued} of {total} SISTER building units have usable OMI data; unvalued units are excluded.', { valued: valuedUnits, total: totalUnits }));
-          ctx.setStat('price', `${Core.formatCurrency(totalMin)} – ${Core.formatCurrency(totalMax)}`);
-        } else {
-          summary.hidden = true;
-          ctx.setStat('price', '—');
-        }
+      if (!summary) return;
+      const confirmed = [...el.querySelectorAll('[data-omi-unit-card]')]
+        .filter((card) => card.dataset.confirmed === 'true' && card.dataset.suggestedMin !== '' && card.dataset.suggestedMax !== '');
+      if (!confirmed.length) {
+        summary.hidden = true;
+        ctx.setStat('price', '—');
+        return;
       }
+      const low = confirmed.reduce((sum, card) => sum + Number(card.dataset.suggestedMin), 0);
+      const high = confirmed.reduce((sum, card) => sum + Number(card.dataset.suggestedMax), 0);
+      const middle = confirmed.reduce((sum, card) => sum + Number(card.dataset.suggestedMid || 0), 0);
+      summary.hidden = false;
+      summary.innerHTML = `<span>${esc(tr('Confirmed SISTER unit total'))}</span><strong>${esc(Core.formatCurrency(low))} – ${esc(Core.formatCurrency(high))}</strong>`
+        + `<small>${esc(tr('Central estimate'))}: ${esc(Core.formatCurrency(middle))}</small>`
+        + note(tr('{n} individually confirmed units are included.', { n: confirmed.length }));
+      ctx.setStat('price', `${Core.formatCurrency(low)} – ${Core.formatCurrency(high)}`);
     }
 
     function showQuote() {
@@ -2659,7 +3044,7 @@
       const quoteBody = rows([
         [tr('Sale'), `${Core.formatNumber(quote.prezzo_min)}–${Core.formatNumber(quote.prezzo_max)} €/m²${benchmarkInline(benchmark, (value) => `${Core.formatNumber(value)} €/m²`, tr)}`],
         [tr('Rent'), Core.toNumber(quote.locazione_min) !== null ? `${Core.formatNumber(quote.locazione_min, 2)}–${Core.formatNumber(quote.locazione_max, 2)} €/m²/${esc(tr('month'))}` : null],
-        [tr('Gross rental yield'), yieldPct !== null ? `${Core.formatNumber(yieldPct, 2)}%` : null],
+        [tr('Gross rental yield before costs and taxes'), yieldPct !== null ? `${Core.formatNumber(yieldPct, 2)}%` : null],
         [tr('Sale-price percentile in comune'), percentile !== null
           ? `${Core.formatNumber(percentile, 1)}% <small>${esc(tr('{n} comparable zones', { n: comparableZones }))}</small>`
           : comparableZones !== null && comparableZones < (metrics.zone_percentile_minimum_comparable_zones || 5)
@@ -2672,58 +3057,119 @@
         + modelVersionDetails([metrics.gross_rental_yield_model_version, metrics.zone_percentile_model_version], tr);
     }
 
-    function showEstimate() {
-      const quote = current();
-      if (!quote) {
-        estimateToken += 1;
-        clearTimeout(estimateTimer);
-        if (estimateWaiter) estimateWaiter();
-        estimateWaiter = null;
-        estimate.innerHTML = `<span>${esc(tr('Choose an OMI quote to estimate a value.'))}</span>`;
-        return Promise.resolve();
-      }
-      const range = Core.estimateOmiRange(quote, areaInput.value);
-      estimate.innerHTML = range
-        ? `<span>${esc(tr('Indicative value'))}</span><strong>${esc(Core.formatCurrency(range.min))} – ${esc(Core.formatCurrency(range.max))}</strong><small>${esc(tr('Local preview'))}</small>`
-        : `<span>${esc(tr('Enter a valid surface to compute the estimate.'))}</span>`;
-      return scheduleServerEstimate(quote, Number(areaInput.value));
+    function confirmedEstimateMarkup(range, quote, area, basis, sourceLabel) {
+      const rentMin = Core.toNumber(quote.locazione_min);
+      const rentMax = Core.toNumber(quote.locazione_max);
+      const annualMin = rentMin === null ? null : rentMin * area * 12;
+      const annualMax = rentMax === null ? null : rentMax * area * 12;
+      const saleMin = Core.toNumber(range.min);
+      const saleMax = Core.toNumber(range.max);
+      const yieldMin = annualMin !== null && saleMax > 0 ? annualMin / saleMax * 100 : null;
+      const yieldMax = annualMax !== null && saleMin > 0 ? annualMax / saleMin * 100 : null;
+      const rentRange = annualMin === null || annualMax === null
+        ? null : `${Core.formatCurrency(annualMin)}–${Core.formatCurrency(annualMax)} / year`;
+      const yieldRange = yieldMin === null || yieldMax === null
+        ? null : `${Core.formatNumber(yieldMin, 2)}–${Core.formatNumber(yieldMax, 2)}%`;
+      return `<span>${esc(tr('Confirmed indicative value'))}</span><strong>${esc(Core.formatCurrency(range.min))} – ${esc(Core.formatCurrency(range.max))}</strong>`
+        + `<small>${esc(sourceLabel)} · ${esc(tr('Surface basis'))}: ${esc(tr(basis))} · ${Core.formatNumber(area, 1)} m²</small>`
+        + rows([
+          [tr('Estimated annual rent'), rentRange],
+          [tr('Gross yield before costs and taxes'), yieldRange],
+        ])
+        + note(tr('Rent uses the selected OMI monthly rent band × confirmed surface × 12. Gross yield compares annual rent with the confirmed sale band before costs and taxes.'));
     }
 
-    function scheduleServerEstimate(quote, area) {
-      const token = ++estimateToken;
+    function showEstimate() {
+      estimateToken += 1;
       clearTimeout(estimateTimer);
       if (estimateWaiter) estimateWaiter();
       estimateWaiter = null;
-      if (!Number.isFinite(area) || area <= 0) return Promise.resolve();
-      return new Promise((resolve) => {
-        estimateWaiter = resolve;
-        estimateTimer = setTimeout(async () => {
-          try {
-            const result = await ctx.postJson(`${API}/omi/estimate`, {
-              comune: ctx.cadastralCode,
-              zona: quote.zona,
-              cod_tipologia: String(quote.cod_tipologia),
-              stato_conservazione: quote.stato_conservazione || null,
-              area_sqm: area,
-            });
-            if (token !== estimateToken || !alive() || !result.ok) return;
-            const server = result.data && result.data.value_range_eur;
-            if (!server) return;
-            const versions = [result.data.model_version, result.data.dataset_version].filter(Boolean).join(' · ');
-            const derived = result.data.derived_metrics || {};
-            const priceIncome = Core.toNumber(derived.price_to_mean_taxable_income_years);
-            estimate.innerHTML = `<span>${esc(tr('Indicative value'))}</span><strong>${esc(Core.formatCurrency(server.min))} – ${esc(Core.formatCurrency(server.max))}</strong>`
-              + `<small>${esc(tr('Calculated and verified by the server'))}${versions ? ` · ${esc(versions)}` : ''}</small>`
-              + (priceIncome !== null
-                ? rows([[tr('Price to mean taxable income'), `${Core.formatNumber(priceIncome, 1)} ${esc(tr('years'))} ${derived.income_year ? `<small>${esc(tr('MEF {year}', { year: derived.income_year }))}</small>` : ''}`]])
-                  + note(tr('Compares this indicative property value with one mean municipal taxpayer’s annual taxable income; it is not a household affordability measure.'))
-                : '');
-          } finally {
-            if (estimateWaiter === resolve) estimateWaiter = null;
-            resolve();
-          }
-        }, 450);
+      manualConfirmed = false;
+      view.confirmedValuation = null;
+      updateDocumentSnapshots(null);
+      ctx.setStat('price', '—');
+      const quote = current();
+      const area = Core.toNumber(areaInput.value);
+      const ready = Boolean(quote && basisInput.value && area !== null && area > 0);
+      confirmEstimateButton.disabled = !ready;
+      estimate.innerHTML = ready
+        ? `<span>${esc(tr('Review the quote, surface basis and measured surface, then confirm to calculate.'))}</span>`
+        : `<span>${esc(!quote ? tr('Choose an OMI quote to estimate a value.') : !basisInput.value ? tr('Choose the surface basis before confirming.') : tr('Enter a valid surface to compute the estimate.'))}</span>`;
+      return Promise.resolve();
+    }
+
+    function readRecordedInputs() {
+      const inputs = [...el.querySelectorAll('[data-omi-recorded-only][data-omi-recorded-name]')];
+      const accessory_areas_sqm = Object.fromEntries(inputs
+        .filter((input) => ['balcony_sqm', 'terrace_sqm', 'garden_sqm', 'cellar_sqm', 'attic_sqm'].includes(input.dataset.omiRecordedName) && input.value !== '')
+        .map((input) => [input.dataset.omiRecordedName, Number(input.value)]));
+      const recorded_only = Object.fromEntries(inputs
+        .filter((input) => ['floor', 'lift'].includes(input.dataset.omiRecordedName) && input.value !== '')
+        .map((input) => [input.dataset.omiRecordedName, input.type === 'number' ? Number(input.value) : input.value]));
+      return { accessory_areas_sqm, recorded_only };
+    }
+
+    function updateRecordedDocumentFields() {
+      if (!view.confirmedValuation) return;
+      Object.assign(view.confirmedValuation, readRecordedInputs());
+      const combined = { ...view.confirmedValuation.accessory_areas_sqm, ...view.confirmedValuation.recorded_only };
+      Object.entries(combined).forEach(([name, value]) => {
+        const field = el.querySelector(`[data-document-input="${name}"]`);
+        if (field) field.value = String(value);
       });
+      ['balcony_sqm', 'terrace_sqm', 'garden_sqm', 'cellar_sqm', 'attic_sqm', 'floor', 'lift'].forEach((name) => {
+        const value = combined[name];
+        if (value !== undefined) return;
+        const field = el.querySelector(`[data-document-input="${name}"]`);
+        if (field) field.value = '';
+      });
+    }
+
+    async function confirmEstimate() {
+      const quote = current();
+      const area = Core.toNumber(areaInput.value);
+      const basis = basisInput.value;
+      if (!quote || !basis || area === null || area <= 0) return;
+      manualConfirmed = true;
+      confirmEstimateButton.disabled = true;
+      const local = Core.estimateOmiRange(quote, area);
+      if (!local) return;
+      view.confirmedValuation = {
+        surface_sqm: area,
+        surface_basis: basis,
+        property_type: String(quote.cod_tipologia),
+        zone: String(quote.zona || ''),
+        conservation_state: String(quote.stato_conservazione || ''),
+        sale_min_eur: local.min,
+        sale_max_eur: local.max,
+        ...readRecordedInputs(),
+        confirmed_at: new Date().toISOString(),
+      };
+      estimate.innerHTML = confirmedEstimateMarkup(local, quote, area, basis, tr('Local calculation'));
+      ctx.setStat('price', `${Core.formatCurrency(local.min)} – ${Core.formatCurrency(local.max)}`);
+      updateDocumentSnapshots();
+      await scheduleServerEstimate(quote, area, basis);
+    }
+
+    async function scheduleServerEstimate(quote, area, basis) {
+      const token = ++estimateToken;
+      const result = await ctx.postJson(`${API}/omi/estimate`, {
+        comune: ctx.cadastralCode,
+        zona: quote.zona,
+        cod_tipologia: String(quote.cod_tipologia),
+        stato_conservazione: quote.stato_conservazione || null,
+        area_sqm: area,
+      });
+      if (token !== estimateToken || !manualConfirmed || !alive() || !result.ok) return;
+      const server = result.data && result.data.value_range_eur;
+      if (!server) return;
+      const versions = [result.data.model_version, result.data.dataset_version].filter(Boolean).join(' · ');
+      estimate.innerHTML = confirmedEstimateMarkup(server, quote, area, basis,
+        `${tr('Server-calculated estimate')}${versions ? ` · ${versions}` : ''}`);
+      view.confirmedValuation.sale_min_eur = server.min;
+      view.confirmedValuation.sale_max_eur = server.max;
+      ctx.setStat('price', `${Core.formatCurrency(server.min)} – ${Core.formatCurrency(server.max)}`);
+      updateDocumentSnapshots();
     }
 
     async function showHistory() {
@@ -2751,24 +3197,56 @@
         tr(horizonLabels[item.horizon_semesters] || '{n} semesters', { n: item.horizon_semesters }),
         item.change_pct == null ? null : `${item.change_pct >= 0 ? '+' : ''}${Core.formatNumber(item.change_pct, 1)}% <small>${esc(item.from)} → ${esc(item.to)}</small>`,
       ]);
-      history.innerHTML = `<h4>${esc(tr('Sale price history'))} <small>${esc(tr('{n} semesters', { n: series.points.length }))}${esc(change)}${trendDeltas.length ? ` · ${esc(result.data.trend_model_version || '')}` : ''}</small></h4>`
+      const rentRows = series.rentPoints.map((point) => [
+        point.label,
+        `${Core.formatNumber(point.min, 2)}–${Core.formatNumber(point.max, 2)} €/m²/${esc(tr('month'))}`,
+      ]);
+      history.innerHTML = `<h4>${esc(tr('Sale price and rent history'))} <small>${esc(tr('{n} semesters', { n: series.points.length }))}${esc(change)}${trendDeltas.length ? ` · ${esc(result.data.trend_model_version || '')}` : ''}</small></h4>`
         + Core.historyChartSvg(series, tr('Trend of the mean OMI value'))
+        + (series.rentPoints.length ? note(tr('Dashed line: mean monthly rent per m².')) : '')
         + `<div class="parcel-chart-axis"><span>${esc(series.first.label)}</span><span>${esc(series.last.label)}</span></div>`
-        + rows([[tr('Latest interval'), `${Core.formatNumber(series.last.min)}–${Core.formatNumber(series.last.max)} €/m²`], ...trendRows])
+        + rows([[tr('Latest sale interval'), `${Core.formatNumber(series.last.min)}–${Core.formatNumber(series.last.max)} €/m²`], ...rentRows, ...trendRows])
         + (trendRows.length ? note(tr('Trend change = (latest sale-band midpoint ÷ comparison-period sale-band midpoint − 1) × 100%. The compared periods are shown.')) : '');
     }
 
     let estimateWaiter = null;
     select.addEventListener('change', () => { showQuote(); showEstimate(); showHistory(); });
+    basisInput.addEventListener('change', showEstimate);
     areaInput.addEventListener('input', showEstimate);
-    el.querySelectorAll('[data-omi-unit-quote], [data-omi-unit-area]').forEach((input) => {
-      input.addEventListener('change', showUnitEstimates);
-      input.addEventListener('input', showUnitEstimates);
+    el.querySelectorAll('[data-omi-recorded-only]').forEach((input) => {
+      input.addEventListener('input', updateRecordedDocumentFields);
+      input.addEventListener('change', updateRecordedDocumentFields);
+    });
+    confirmEstimateButton.addEventListener('click', confirmEstimate);
+    const footprintButton = el.querySelector('#parcelOmiUseFootprint');
+    if (footprintButton) footprintButton.addEventListener('click', () => {
+      areaInput.value = footprintButton.dataset.area || '';
+      showEstimate();
+    });
+    el.querySelectorAll('[data-omi-unit-quote], [data-omi-unit-area], [data-omi-unit-basis]').forEach((input) => {
+      const clearUnit = () => {
+        const card = input.closest('[data-omi-unit-card]');
+        if (card) card.dataset.confirmed = 'false';
+        showUnitEstimates();
+      };
+      input.addEventListener('change', clearUnit);
+      input.addEventListener('input', clearUnit);
+    });
+    el.querySelectorAll('[data-omi-unit-confirm]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const card = button.closest('[data-omi-unit-card]');
+        const quote = card && card.querySelector('[data-omi-unit-quote]');
+        const basis = card && card.querySelector('[data-omi-unit-basis]');
+        if (!card || !quote?.value || !basis?.value || card.dataset.suggestedMin === '' || card.dataset.suggestedMax === '') return;
+        card.dataset.confirmed = 'true';
+        showUnitEstimates();
+      });
     });
     showQuote();
     const initialEstimate = showEstimate();
     const initialHistory = showHistory();
     showUnitEstimates();
+    updateDocumentSnapshots(null);
     return Promise.all([initialEstimate, initialHistory]);
   }
 
@@ -2789,7 +3267,16 @@
       : '';
     // Figures that describe a wider area than the parcel say so beside the label.
     const scope = options.scope ? `<span class="parcel-stat-scope map-sheet-strip-scope">${esc(options.scope)}</span>` : '';
-    return `<div class="parcel-stat map-sheet-strip-cell" data-stat="${key}"><div class="map-sheet-strip-head"><span class="parcel-stat-label map-sheet-strip-label">${esc(label)}</span>${scope}</div><strong class="parcel-stat-value map-sheet-strip-value"><span data-stat-text>—</span>${meter}</strong></div>`;
+    const descriptions = {
+      area: 'Computed cadastral polygon area; it is not floor or commercial surface.',
+      price: 'Indicative OMI sale band for the explicitly confirmed surface, type and zone.',
+      hazard: 'Municipal flood and landslide context; not a parcel-level hazard finding.',
+      buildings: 'Count of mapped OpenStreetMap building footprints; coverage may be incomplete.',
+      'composite-risk': 'Municipal risk context score; spatial scope is the municipality.',
+      sheet: 'Cadastral map sheet identifier read from the selected parcel.',
+    };
+    const description = options.description || descriptions[key] || label;
+    return `<div class="parcel-stat map-sheet-strip-cell" data-stat="${key}"><div class="map-sheet-strip-head"><span class="parcel-stat-label map-sheet-strip-label" title="${esc(description)}">${esc(label)}</span>${scope}</div><strong class="parcel-stat-value map-sheet-strip-value"><span data-stat-text>—</span>${meter}</strong></div>`;
   }
 
   function sectionShell(section, tr) {
@@ -2848,7 +3335,11 @@
         if (!cell) return;
         const textCell = cell.querySelector('[data-stat-text]') || cell;
         textCell.textContent = value;
-        if (extra && extra.title) stat.title = extra.title;
+        if (extra && extra.title) {
+          stat.title = extra.title;
+          const label = stat.querySelector('.parcel-stat-label');
+          if (label) label.title = extra.title;
+        }
         if (extra && extra.level) stat.dataset.level = extra.level;
         const meter = cell.querySelector('meter');
         if (meter) {
@@ -2954,6 +3445,19 @@
     footer.hidden = !metaHtml;
     count.textContent = result.badge != null ? String(result.badge) : '';
     count.hidden = result.badge == null;
+    if (section.id === 'documents') {
+      const shortcut = root.document && root.document.getElementById('parcelDocumentsButton');
+      const shortcutCount = root.document && root.document.getElementById('parcelDocumentsCount');
+      const archiveCount = Number(result.badge || 0);
+      if (shortcutCount) {
+        shortcutCount.textContent = String(archiveCount);
+        shortcutCount.hidden = false;
+      }
+      if (shortcut) {
+        shortcut.setAttribute('aria-label', ctx.tr('Documents ({n})', { n: archiveCount }));
+        shortcut.title = ctx.tr('Open parcel documents ({n})', { n: archiveCount });
+      }
+    }
     setState(el, result.empty ? 'empty' : 'ready');
     markCoverage(el, section.id, result, ctx.tr);
     alignNavigationTarget(section.id);
@@ -3196,6 +3700,10 @@
     return true;
   }
 
+  function focusSection(sectionId) {
+    return navigateToSection(sectionId);
+  }
+
   function sectionFromHash() {
     const raw = root.location && root.location.hash ? root.location.hash.slice(1) : '';
     let key = raw;
@@ -3222,7 +3730,8 @@
   function renderNav(tr, sections = SECTIONS) {
     // A tab whose sections were all hidden (energy on a road) would scroll nowhere.
     const tabs = TABS.filter((tab) => sections.some((section) => section.tab === tab.id));
-    view.nav.innerHTML = tabs.map((tab) => `<button type="button" data-tab="${tab.id}">${esc(tr(tab.title))}</button>`).join('');
+    const isItalian = root.document && String(root.document.documentElement.lang || '').toLowerCase().startsWith('it');
+    view.nav.innerHTML = tabs.map((tab) => `<button type="button" data-tab="${tab.id}" title="${esc(isItalian ? tab.description_it : tab.description)}">${esc(tr(tab.title))}</button>`).join('');
     view.nav.querySelectorAll('button').forEach((button) => button.addEventListener('click', () => {
       const reduce = root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches;
       navigateToTab(button.dataset.tab, { updateHash: true, pushHash: true, behavior: reduce ? 'auto' : 'smooth' });
@@ -3251,6 +3760,19 @@
       });
       view.navigationListenersBound = true;
     }
+    const showAll = root.document && root.document.getElementById('parcelShowAllSections');
+    if (showAll && !showAll.dataset.bound) {
+      showAll.addEventListener('click', () => {
+        view.sections.forEach(({ el }, id) => {
+          if (!el) return;
+          el.hidden = false;
+          el.open = true;
+          view.revealedSections.add(id);
+        });
+        showAll.setAttribute('aria-pressed', 'true');
+      });
+      showAll.dataset.bound = 'true';
+    }
     if (!view.hashListenerBound && typeof root.addEventListener === 'function') {
       root.addEventListener('hashchange', restoreTabFromHash);
       root.addEventListener('popstate', restoreTabFromHash);
@@ -3266,6 +3788,7 @@
     if (view.controller) view.controller.abort();
     disconnectObservers();
     view.readModel = undefined;
+    view.confirmedValuation = null;
     view.readModelWaiters = [];
     view.data = new Map();
     view.pending = new Map();
@@ -3298,6 +3821,12 @@
     view.content.innerHTML = domainNote
       + `<details class="parcel-unavailable-group" hidden><summary><span>${esc(tr('Sections with no parcel data'))}</span><span class="parcel-unavailable-count">0</span></summary><ul class="parcel-unavailable-list"></ul></details>`
       + sections.map((section) => sectionShell(section, tr)).join('');
+    const showAll = root.document.getElementById('parcelShowAllSections');
+    if (showAll) {
+      showAll.hidden = false;
+      showAll.setAttribute('aria-pressed', 'false');
+      showAll.textContent = tr('Show all sections');
+    }
     view.unavailableGroup = view.content.querySelector('.parcel-unavailable-group');
     view.unavailableList = view.content.querySelector('.parcel-unavailable-list');
     sections.forEach((section) => {
@@ -3324,7 +3853,7 @@
     view.readModelWaiters = [];
     waiters.forEach((resolve) => resolve(view.readModel));
     // Sections already painted from block-dependent data pick up provenance.
-    ['identity', 'address', 'buildings', 'census', 'solar'].forEach((id) => {
+    ['identity', 'address', 'buildings', 'census', 'solar', 'rooftop-solar', 'documents'].forEach((id) => {
       const entry = view.sections.get(id);
       if (!entry || !['ready', 'empty'].includes(entry.el.dataset.state)) return;
       const data = view.data.get(id);
@@ -3348,5 +3877,5 @@
     if (view.statStrip) view.statStrip.innerHTML = '';
   }
 
-  return { mount, show, setReadModel, clear, sections: SECTIONS, tabs: TABS, coverageBlocks: COVERAGE_BLOCKS };
+  return { mount, show, setReadModel, clear, focusSection, sections: SECTIONS, tabs: TABS, coverageBlocks: COVERAGE_BLOCKS };
 }));

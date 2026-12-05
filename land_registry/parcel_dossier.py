@@ -57,6 +57,18 @@ _TEXT: dict[str, tuple[str, str]] = {
         "Informational document generated from public sources, each listed in the final register. "
         "It is not a cadastral extract or a professional appraisal.",
     ),
+    "confirmed_valuation_note": (
+        "La superficie, la base di calcolo e la tipologia OMI sono state confermate dall'utente. Non sono state applicate conversioni netto/lordo, ponderazioni delle pertinenze o correzioni per piano/ascensore. Non è una perizia.",
+        "The user confirmed the surface, calculation basis and OMI type. No net/gross conversion, accessory-area weighting or floor/lift adjustment was applied. This is not an appraisal.",
+    ),
+    "rooftop_screening_note": (
+        "Scenario di screening, non progetto né capacità massima installabile. Le impronte OSM non descrivono falde, inclinazione, orientamento, ombreggiamento, ostacoli o capacità strutturale. I parametri economici sono illustrativi e non sono preventivi o tariffe previste.",
+        "Screening scenario, not an installation design or maximum installable capacity. OSM footprints do not describe roof planes, pitch, orientation, shading, obstructions or structural capacity. Economic inputs are illustrative, not a quote or tariff forecast.",
+    ),
+    "rooftop_truncated_note": (
+        "La risposta è limitata ai primi edifici mappati per superficie; altri edifici possono essere stati esclusi dal limite della richiesta.",
+        "The response is limited to the largest mapped footprints; other buildings may have been omitted by the query limit.",
+    ),
     "qr_caption": ("Apri la particella sulla mappa online", "Open the parcel on the online map"),
     "toc": ("Indice", "Contents"),
     "summary": ("Sintesi", "Summary"),
@@ -102,6 +114,7 @@ _TEXT: dict[str, tuple[str, str]] = {
     "sec_income": ("Economia e redditi", "Economy and income"),
     "sec_solar": ("Potenziale solare comunale", "Municipal solar potential"),
     "sec_solar_scenario": ("Scenario fotovoltaico della particella", "Parcel PV scenario"),
+    "sec_rooftop": ("Screening fotovoltaico per edificio", "Building rooftop PV screening"),
     "sec_nightlights": ("Luminosità notturna", "Night lights"),
     "sec_omi": ("Quotazioni OMI", "OMI quotations"),
     "omi_boundary_title": ("Confini delle zone OMI", "OMI zone boundaries"),
@@ -194,6 +207,18 @@ _TEXT: dict[str, tuple[str, str]] = {
     "f_scenario_discounted_payback": ("Rientro attualizzato", "Discounted payback"),
     "f_scenario_self_consumption": ("Autoconsumo ipotizzato", "Assumed self-consumption"),
     "f_scenario_lifetime": ("Durata dello scenario", "Scenario lifetime"),
+    "f_scenario_assumption_source": ("Fonte delle ipotesi economiche", "Economic assumption source"),
+    "f_scenario_assumption_date": ("Data di riferimento dei parametri", "Parameter reference date"),
+    "f_scenario_assumption_version": ("Versione del parametro economico", "Economic parameter-set version"),
+    "f_scenario_replacement": ("Costi di sostituzione esclusi", "Replacement costs excluded"),
+    "rooftop_assumption_source": (
+        "Valori illustrativi Land Registry basati su SolarScenarioAssumptions in land_registry/solar_economics.py; non sono prezzi o tariffe correnti.",
+        "Land Registry illustrative defaults based on SolarScenarioAssumptions in land_registry/solar_economics.py; not current market prices or tariff forecasts.",
+    ),
+    "rooftop_replacement_assumption": (
+        "Non sono inclusi i costi di sostituzione di inverter o moduli.",
+        "No inverter or module replacement costs are included.",
+    ),
     "f_scenario_install_cost": ("Costo installazione per kWp", "Installation cost per kWp"),
     "f_scenario_electricity_price": ("Prezzo energia autoconsumata", "Self-consumed electricity price"),
     "f_scenario_export_price": ("Prezzo energia immessa", "Export electricity price"),
@@ -203,6 +228,35 @@ _TEXT: dict[str, tuple[str, str]] = {
     "f_scenario_year": ("Anno", "Year"),
     "f_scenario_cash_flow": ("Flusso netto", "Net cash flow"),
     "f_scenario_cumulative": ("Flusso cumulato", "Cumulative cash flow"),
+    "f_confirmed_total": ("Intervallo indicativo confermato", "Confirmed indicative value range"),
+    "f_confirmed_surface": ("Superficie confermata", "Confirmed surface"),
+    "f_confirmed_basis": ("Base della superficie", "Surface basis"),
+    "f_confirmed_type": ("Tipologia OMI", "OMI property type"),
+    "f_confirmed_zone": ("Zona OMI confermata", "Confirmed OMI zone"),
+    "f_confirmed_state": ("Stato di conservazione OMI", "OMI conservation state"),
+    "f_confirmed_rent": ("Canone annuo indicativo", "Indicative annual rent"),
+    "f_confirmed_yield": ("Resa lorda prima di costi e imposte", "Gross yield before costs and taxes"),
+    "f_recorded_balcony": ("Balcone registrato", "Recorded balcony"),
+    "f_recorded_terrace": ("Terrazza registrata", "Recorded terrace"),
+    "f_recorded_garden": ("Giardino registrato", "Recorded garden"),
+    "f_recorded_cellar": ("Cantina registrata", "Recorded cellar"),
+    "f_recorded_attic": ("Soffitta registrata", "Recorded attic"),
+    "f_recorded_floor": ("Piano registrato", "Recorded floor"),
+    "f_recorded_lift": ("Ascensore registrato", "Recorded lift"),
+    "recorded_valuation_inputs_note": ("Le pertinenze, il piano e l'ascensore sono registrati per la revisione e non modificano il calcolo.", "Accessory areas, floor and lift are recorded for review and do not change the calculation."),
+    "f_roof_building": ("Edificio OSM", "OSM building"),
+    "f_roof_area": ("Impronta nel perimetro della particella", "Footprint clipped to parcel"),
+    "f_roof_capacity": ("Intervallo di potenza di screening", "Screened capacity range"),
+    "f_roof_production": ("Produzione annua stimata", "Estimated annual production"),
+    "f_roof_capex": ("Costo iniziale illustrativo", "Illustrative upfront cost"),
+    "f_roof_npv": ("Valore attuale netto illustrativo", "Illustrative net present value"),
+    "f_roof_lcoe": ("Costo livellato illustrativo", "Illustrative levelized cost"),
+    "f_roof_payback": ("Rientro semplice illustrativo", "Illustrative simple payback"),
+    "f_roof_count": ("Edifici mappati", "Mapped buildings"),
+    "f_roof_included": ("Edifici con stima", "Buildings with estimates"),
+    "f_roof_unavailable": ("Edifici senza stima", "Buildings without estimates"),
+    "rooftop_building_unavailable": ("Screening non disponibile per questo edificio.", "Screening is unavailable for this building."),
+    "rooftop_stale_cache": ("PVGIS usa una stima in cache scaduta perché la richiesta aggiornata non è riuscita.", "PVGIS is using a stale cached estimate because the current lookup failed."),
     "f_scenario_generation_short": ("Produzione", "Generation"),
     "f_scenario_revenue": ("Ricavi", "Revenue"),
     "f_nightlights_radiance": ("Radiazione annuale", "Annual radiance"),
@@ -220,6 +274,11 @@ _TEXT: dict[str, tuple[str, str]] = {
     "f_protection_category": ("Categoria normativa", "Legal category"),
     "f_protection_act": ("Atto o decreto", "Act or decree"),
     "f_protection_overlap": ("Sovrapposizione con la particella", "Parcel overlap"),
+    "f_protection_relation": ("Relazione con la particella", "Relation to parcel"),
+    "f_protection_distance": ("Distanza dalla particella", "Distance from parcel"),
+    "f_protection_distance_method": ("Metodo di distanza", "Distance method"),
+    "f_protection_geometry_type": ("Tipo di geometria della fonte", "Source geometry type"),
+    "f_protection_geometry_precision": ("Precisione della geometria", "Geometry precision"),
     "f_protection_source": ("Fonte", "Source"),
     "f_source_record": ("Scheda della fonte", "Source record"),
     "f_hazard_landslide": ("Frane sulla particella: classe più alta", "Landslide on the parcel: highest class"),
@@ -552,6 +611,11 @@ def _range(low: Any, high: Any, locale: str, decimals: int = 0) -> str | None:
     return f"{format_number(lo, locale, decimals)}–{format_number(hi, locale, decimals)}"
 
 
+def _range_unit(low: Any, high: Any, locale: str, decimals: int, unit: str) -> str | None:
+    value = _range(low, high, locale, decimals)
+    return f"{value} {unit}" if value is not None else None
+
+
 _BRACKET_PREFIX = {"over": "> ", "under": "< ", "le": "≤ "}
 
 
@@ -703,6 +767,7 @@ async def gather_inputs(
     *,
     neighbours: list[Any] | None = None,
     solar_scenario: Any = None,
+    include_rooftop_pv: bool = False,
 ) -> dict[str, Any]:
     """Collect every server-side source the dossier uses. Missing sources are ``None``."""
     from land_registry import stats_service
@@ -819,6 +884,15 @@ async def gather_inputs(
         _safe(stats_service.aget_municipality_solar_potential(str(istat)), "municipal-solar")
         if istat else _none()
     )
+    async def rooftop_pv() -> Any:
+        from land_registry.rooftop_pv import aget_rooftop_solar
+
+        return await aget_rooftop_solar(reference, parcel=parcel)
+
+    rooftop_pv_task = asyncio.create_task(
+        _safe(rooftop_pv(), "building-rooftop-pv", timeout=24)
+        if include_rooftop_pv else _none()
+    )
 
     async def omi() -> tuple[Any, Any, Any]:
         if not point or not province_name:
@@ -902,8 +976,9 @@ async def gather_inputs(
         quality_of_life_task,
         _safe(parcel_solar_scenario(), "parcel-solar-scenario", timeout=18)
         if solar_scenario is not None else _none(),
+        rooftop_pv_task,
     )
-    (zone, quotes, history), census_feature, income, risks, mps04, hazards, subsidence, coastal, protection, nightlights, land_cover, terrain, building_footprints, buildings, anncsu_addresses, solar_profile, quality_of_life, parcel_solar = results
+    (zone, quotes, history), census_feature, income, risks, mps04, hazards, subsidence, coastal, protection, nightlights, land_cover, terrain, building_footprints, buildings, anncsu_addresses, solar_profile, quality_of_life, parcel_solar, building_rooftop = results
     if solar_scenario is not None and parcel_solar is None:
         parcel_solar = {"available": False, "reason": "scenario_calculation_failed"}
     return {
@@ -931,6 +1006,7 @@ async def gather_inputs(
         "anncsu_addresses": anncsu_addresses,
         "solar": solar_profile,
         "solar_scenario": parcel_solar,
+        "building_rooftop": building_rooftop,
         "quality_of_life": quality_of_life,
     }
 
@@ -989,6 +1065,7 @@ def build_dossier(
     now: datetime | None = None,
     page_url: str | None = None,
     saved: dict[str, Any] | None = None,
+    document_type: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, bytes]]:
     """Template variables and virtual files (SVG images) for one parcel. Pure: no I/O."""
     locale = "en" if str(locale).lower().startswith("en") else "it"
@@ -1015,7 +1092,8 @@ def build_dossier(
 
     # --- key figures
     quotes = (inputs.get("omi_quotes") or {}).get("quotes") or []
-    picked = _pick_quote(quotes)
+    selected_quote = inputs.get("selected_omi_quote")
+    picked = selected_quote if isinstance(selected_quote, dict) else _pick_quote(quotes)
     omi_mid = None
     omi_range = None
     if picked:
@@ -1040,6 +1118,15 @@ def build_dossier(
         {"label": text["perimeter"], "value": _fmt(perimeter, locale, 0, "m") or n_a},
         {"label": text["density"], "value": _fmt(density, locale, 0) or n_a},
     ]
+    confirmed_valuation = inputs.get("confirmed_valuation") or {}
+    if confirmed_valuation.get("confirmed") is True:
+        confirmed_min = _number(confirmed_valuation.get("sale_min_eur"))
+        confirmed_max = _number(confirmed_valuation.get("sale_max_eur"))
+        if confirmed_min is not None and confirmed_max is not None:
+            kpis.append({
+                "label": text["f_confirmed_total"],
+                "value": _range_unit(confirmed_min, confirmed_max, locale, 0, "€") or n_a,
+            })
 
     # --- risk chips (state each dataset honestly)
     chips: list[dict[str, str]] = []
@@ -1333,7 +1420,20 @@ def build_dossier(
             composite_value = f"{composite_value} · {risks['composite_score_version']}"
         r_rows.append([text["f_composite_risk"], composite_value])
     protection = inputs.get("protection_constraints") or {}
-    protection_records = protection.get("constraints") or []
+    protection_records = [
+        record for record in (protection.get("constraints") or [])
+        if record.get("protection_type") != "cultural_heritage"
+        or (
+            record.get("licence_reviewed") is True
+            and str(record.get("source") or "").strip().casefold() in {
+                "vincoli in rete", "carta del rischio", "catalogo generale dei beni culturali",
+            }
+            and record.get("geometry_type")
+            and record.get("geometry_precision")
+            and record.get("spatial_relation") in {"contains", "intersects", "within_distance"}
+            and record.get("distance_method")
+        )
+    ]
     protection_coverage = protection.get("coverage") or {}
     if protection.get("status") == "published":
         r_rows.append([text["f_protection_records"], str(len(protection_records))])
@@ -1436,6 +1536,11 @@ def build_dossier(
                     [text["f_protection_category"], str(record.get("category") or "")],
                     [text["f_protection_act"], str(record.get("act_reference") or "")],
                     [text["f_protection_overlap"], overlap],
+                    [text["f_protection_relation"], str(record.get("spatial_relation") or "")],
+                    [text["f_protection_distance"], _fmt(record.get("distance_m"), locale, 1, "m")],
+                    [text["f_protection_distance_method"], str(record.get("distance_method") or "")],
+                    [text["f_protection_geometry_type"], str(record.get("geometry_type") or "")],
+                    [text["f_protection_geometry_precision"], str(record.get("geometry_precision") or "")],
                     [text["f_protection_source"], str(record.get("source") or "")],
                     [text["f_source_record"], source_url],
                 ]
@@ -1815,6 +1920,124 @@ def build_dossier(
             {"id": "solar_scenario", "title": text["sec_solar_scenario"], "blocks": scenario_blocks}
         )
 
+    # --- per-building rooftop screening; never infer roof planes from footprints
+    rooftop = inputs.get("building_rooftop")
+    if rooftop is not None:
+        rooftop_data = rooftop.get("data") if isinstance(rooftop.get("data"), dict) else {}
+        rooftop_buildings = rooftop_data.get("buildings") or []
+        roof_blocks: list[dict[str, Any]] = []
+        if rooftop.get("available") is True and rooftop_buildings:
+            table_rows = []
+            for building in rooftop_buildings:
+                if building.get("available") is not True:
+                    building_id = building.get("building_id") or building.get("id")
+                    roof_blocks.append({
+                        "type": "note",
+                        "text": f"{building_id}: {text['rooftop_building_unavailable']}" if building_id else text["rooftop_building_unavailable"],
+                    })
+                    continue
+                economics = building.get("economics") or {}
+                capacity = building.get("capacity_range_kwp") or building.get("capacity_kwp") or {}
+                production = building.get("annual_yield_range_kwh") or building.get("annual_production_kwh") or {}
+                lcoe = economics.get("lcoe_eur_per_kwh") or {}
+                payback = economics.get("simple_payback_years") or {}
+                table_rows.append([
+                    str(building.get("building_id") or building.get("id") or "–"),
+                    _fmt(building.get("footprint_area_sqm"), locale, 1, "m²") or "–",
+                    _range_unit(capacity.get("min"), capacity.get("max"), locale, 1, "kWp") or "–",
+                    _range_unit(production.get("min"), production.get("max"), locale, 0, "kWh/year") or "–",
+                    _range_unit((economics.get("installation_cost_eur") or {}).get("min"), (economics.get("installation_cost_eur") or {}).get("max"), locale, 0, "€") or "–",
+                    _range_unit((economics.get("npv_eur") or {}).get("min"), (economics.get("npv_eur") or {}).get("max"), locale, 0, "€") or "–",
+                    _range_unit(lcoe.get("min"), lcoe.get("max"), locale, 3, "€/kWh") or "–",
+                    _range_unit(payback.get("min"), payback.get("max"), locale, 1, "years") or "–",
+                ])
+                cash_flows_low = economics.get("cash_flows_low") or []
+                cash_flows_high = economics.get("cash_flows_high") or []
+                chart = svg.cash_flow_cumulative_band_svg(
+                    cash_flows_low,
+                    cash_flows_high,
+                    label=text["f_scenario_cumulative"],
+                    value_format=lambda value: format_number(value, locale, 0),
+                )
+                if chart:
+                    file_name = f"chart_rooftop_{len(table_rows)}.svg"
+                    files[file_name] = chart.encode()
+                    roof_blocks.append({
+                        "type": "image",
+                        "file": file_name,
+                        "caption": f"{text['f_roof_building']} {building.get('building_id') or building.get('id')} · {text['f_scenario_cumulative']}",
+                    })
+                if building.get("pvgis_cache_status") == "stale_fallback":
+                    roof_blocks.append({"type": "note", "text": text["rooftop_stale_cache"]})
+            if table_rows:
+                roof_blocks.insert(0, {
+                    "type": "table",
+                    "columns": [
+                        {"title": text["f_roof_building"], "align": "left", "width": "20mm"},
+                        {"title": text["f_roof_area"], "align": "right", "width": "22mm"},
+                        {"title": text["f_roof_capacity"], "align": "right", "width": "23mm"},
+                        {"title": text["f_roof_production"], "align": "right", "width": "28mm"},
+                        {"title": text["f_roof_capex"], "align": "right", "width": "21mm"},
+                        {"title": text["f_roof_npv"], "align": "right", "width": "21mm"},
+                        {"title": text["f_roof_lcoe"], "align": "right", "width": "19mm"},
+                        {"title": text["f_roof_payback"], "align": "right", "width": "18mm"},
+                    ],
+                    "rows": table_rows,
+                })
+            total = rooftop_data.get("total") or {}
+            total_economics = total.get("economics") or {}
+            roof_blocks.insert(0, _kv([
+                [text["f_roof_count"], _fmt(rooftop_data.get("building_count"), locale, 0)],
+                [text["f_roof_included"], _fmt(rooftop_data.get("included_building_count"), locale, 0)],
+                [text["f_roof_unavailable"], _fmt(rooftop_data.get("unavailable_building_count"), locale, 0)],
+                [text["f_roof_capacity"], _range_unit((total.get("capacity_kwp") or {}).get("min"), (total.get("capacity_kwp") or {}).get("max"), locale, 1, "kWp")],
+                [text["f_roof_production"], _range_unit((total.get("annual_production_kwh") or {}).get("min"), (total.get("annual_production_kwh") or {}).get("max"), locale, 0, "kWh/year")],
+                [text["f_roof_capex"], _range_unit((total_economics.get("installation_cost_eur") or {}).get("min"), (total_economics.get("installation_cost_eur") or {}).get("max"), locale, 0, "€")],
+                [text["f_roof_npv"], _range_unit((total_economics.get("npv_eur") or {}).get("min"), (total_economics.get("npv_eur") or {}).get("max"), locale, 0, "€")],
+                [text["f_roof_lcoe"], _range_unit((total_economics.get("lcoe_eur_per_kwh") or {}).get("min"), (total_economics.get("lcoe_eur_per_kwh") or {}).get("max"), locale, 3, "€/kWh")],
+                [text["f_roof_payback"], _range_unit((total_economics.get("simple_payback_years") or {}).get("min"), (total_economics.get("simple_payback_years") or {}).get("max"), locale, 1, "years")],
+            ]))
+            total_chart = svg.cash_flow_cumulative_band_svg(
+                total_economics.get("cash_flows_low") or [],
+                total_economics.get("cash_flows_high") or [],
+                label=text["f_scenario_cumulative"],
+                value_format=lambda value: format_number(value, locale, 0),
+            )
+            if total_chart:
+                files["chart_rooftop_total.svg"] = total_chart.encode()
+                roof_blocks.append({"type": "image", "file": "chart_rooftop_total.svg", "caption": text["f_scenario_cumulative"]})
+            assumptions = rooftop.get("assumptions") or {}
+            roof_blocks.append({"type": "note", "text": text["rooftop_screening_note"]})
+            roof_blocks.append(_kv([
+                [text["f_roof_capacity"], f"{assumptions.get('usable_area_fraction')} × {assumptions.get('module_power_kwp_per_sqm')} kWp/m²" if assumptions else None],
+                [text["f_scenario_install_cost"], _fmt(assumptions.get("installation_cost_eur_per_kwp"), locale, 0, "€/kWp") if assumptions else None],
+                [text["f_scenario_electricity_price"], _fmt(assumptions.get("electricity_price_eur_per_kwh"), locale, 3, "€/kWh") if assumptions else None],
+                [text["f_scenario_export_price"], _fmt(assumptions.get("export_price_eur_per_kwh"), locale, 3, "€/kWh") if assumptions else None],
+                [text["f_scenario_self_consumption"], _pct(assumptions.get("self_consumption_pct"), locale) if assumptions else None],
+                [text["f_scenario_maintenance"], _fmt(assumptions.get("annual_maintenance_cost_eur_per_kwp"), locale, 0, "€/kWp/year") if assumptions else None],
+                [text["f_scenario_degradation"], _pct(assumptions.get("annual_degradation_pct"), locale, 2) if assumptions else None],
+                [text["f_scenario_discount"], _pct(assumptions.get("discount_rate_pct"), locale, 1) if assumptions else None],
+                [text["f_scenario_lifetime"], _fmt(assumptions.get("lifetime_years"), locale, 0, " years") if assumptions else None],
+                [text["f_scenario_assumption_source"], text["rooftop_assumption_source"] if assumptions else None],
+                [text["f_scenario_assumption_version"], assumptions.get("economic_assumption_set_version") if assumptions else None],
+                [text["f_scenario_assumption_date"], assumptions.get("economic_assumption_reference_date") if assumptions else None],
+                [text["f_scenario_replacement"], text["rooftop_replacement_assumption"] if assumptions else None],
+            ]))
+            if rooftop_data.get("truncated"):
+                roof_blocks.append({"type": "note", "text": text["rooftop_truncated_note"]})
+            register.append({
+                "title": text["sec_rooftop"],
+                **_provenance(
+                    rooftop.get("source"),
+                    rooftop,
+                    model_version=rooftop.get("model_version"),
+                    spatial_resolution="mapped OSM building footprint; PVGIS point on source geometry",
+                ),
+            })
+        else:
+            roof_blocks.append({"type": "unavailable", "text": text["unavailable"]})
+        sections.append({"id": "building_rooftop", "title": text["sec_rooftop"], "blocks": roof_blocks})
+
     # --- annual VIIRS night radiance
     nightlights = inputs.get("nightlights") or {}
     n_blocks: list[dict[str, Any]] = []
@@ -1846,6 +2069,41 @@ def build_dossier(
     # --- OMI
     zone = inputs.get("omi_zone") or {}
     o_blocks: list[dict[str, Any]] = []
+    if confirmed_valuation.get("confirmed") is True:
+        confirmed_min = _number(confirmed_valuation.get("sale_min_eur"))
+        confirmed_max = _number(confirmed_valuation.get("sale_max_eur"))
+        annual_rent = confirmed_valuation.get("annual_rent") or {}
+        rent_min = _number(annual_rent.get("min_eur"))
+        rent_max = _number(annual_rent.get("max_eur"))
+        gross_min = rent_min / confirmed_max * 100 if rent_min is not None and confirmed_max else None
+        gross_max = rent_max / confirmed_min * 100 if rent_max is not None and confirmed_min else None
+        valuation_rows = [
+            [text["f_confirmed_surface"], _fmt(confirmed_valuation.get("surface_sqm"), locale, 1, "m²")],
+            [text["f_confirmed_basis"], confirmed_valuation.get("surface_basis")],
+            [text["f_confirmed_type"], confirmed_valuation.get("property_type")],
+            [text["f_confirmed_zone"], confirmed_valuation.get("zone")],
+            [text["f_confirmed_state"], confirmed_valuation.get("conservation_state")],
+            [text["f_confirmed_total"], _range_unit(confirmed_min, confirmed_max, locale, 0, "€")],
+            [text["f_confirmed_rent"], _range_unit(rent_min, rent_max, locale, 0, "€/year")],
+            [text["f_confirmed_yield"], _range_unit(gross_min, gross_max, locale, 2, "%")],
+        ]
+        accessories = confirmed_valuation.get("accessory_areas_sqm") or {}
+        recorded_only = confirmed_valuation.get("recorded_only") or {}
+        for key, label_key in (
+            ("balcony_sqm", "f_recorded_balcony"), ("terrace_sqm", "f_recorded_terrace"),
+            ("garden_sqm", "f_recorded_garden"), ("cellar_sqm", "f_recorded_cellar"),
+            ("attic_sqm", "f_recorded_attic"),
+        ):
+            if accessories.get(key) not in (None, ""):
+                valuation_rows.append([text[label_key], _fmt(accessories[key], locale, 1, "m²")])
+        if recorded_only.get("floor") not in (None, ""):
+            valuation_rows.append([text["f_recorded_floor"], str(recorded_only["floor"])])
+        if recorded_only.get("lift") in {"yes", "no"}:
+            valuation_rows.append([text["f_recorded_lift"], text["yes"] if recorded_only["lift"] == "yes" else text["no"]])
+        o_blocks.append(_kv(valuation_rows))
+        o_blocks.append({"type": "note", "text": text["confirmed_valuation_note"]})
+        if accessories or recorded_only:
+            o_blocks.append({"type": "note", "text": text["recorded_valuation_inputs_note"]})
     if zone.get("matched") and zone.get("zone"):
         o_blocks.append(
             _kv([[text["f_zone"], f"{zone['zone']}" + (f" · {zone['description']}" if zone.get("description") else "")]])
@@ -1964,6 +2222,28 @@ def build_dossier(
     if qr:
         files["qr.svg"] = qr.encode()
 
+    document_limits: list[str] = []
+    if document_type:
+        from land_registry.documents.registry import get_document_type
+
+        spec = get_document_type(document_type)
+        if spec is not None:
+            english = locale == "en"
+            sections = [section for section in sections if section["id"] in spec.sections]
+            text = dict(text)
+            text["doc_title"] = spec.title_en if english else spec.title_it
+            text["purpose_title"] = "Purpose and limits" if english else "Finalità e limiti"
+            text["purpose_text"] = spec.purpose_en if english else spec.purpose_it
+            document_limits = [spec.limits_en if english else spec.limits_it]
+            if document_type in {"identita-particella", "rischio-sito", "stima-valore", "fotovoltaico"}:
+                allowed_kpis = {
+                    "identita-particella": {"area", "buildings", "perimeter"},
+                    "rischio-sito": {"area", "seismic"},
+                    "stima-valore": {"area", "omi_price", "f_confirmed_total"},
+                    "fotovoltaico": {"area", "buildings"},
+                }[document_type]
+                kpis = [item for item in kpis if item["label"] in {text[key] for key in allowed_kpis}]
+
     contents = [s["title"] for s in sections] + [text["sec_sources"]] + ([text["sec_personal"]] if personal else [])
     variables = {
         "locale": locale,
@@ -1995,7 +2275,7 @@ def build_dossier(
         "contents": contents,
         "has_cover_map": bool(cover_map),
         "has_qr": bool(qr),
-        "not_replace_items": text["not_replace_items"].split("|"),
+        "not_replace_items": text["not_replace_items"].split("|") + document_limits,
         "sections": sections,
         "sources": sources,
         "versions": "; ".join(versions) if versions else text["r_no_versions"],

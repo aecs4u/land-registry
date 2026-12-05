@@ -6231,3 +6231,378 @@ msgstr "Somma del valore stimato degli immobili confiscati del comune. Le aziend
 
 msgid "OpenFreeMap basemap unavailable"
 msgstr "Impossibile caricare la mappa di base OpenFreeMap"
+
+msgid "20-year combined cumulative cash flow screening range"
+msgstr "Intervallo di screening del flusso di cassa cumulato totale a 20 anni"
+
+msgid "20-year cumulative cash flow screening range for {building}"
+msgstr "Intervallo di screening del flusso di cassa cumulato a 20 anni per {building}"
+
+msgid "Annual yield range"
+msgstr "Intervallo di produzione annua"
+
+msgid "Attic (m²)"
+msgstr "Soffitta (m²)"
+
+msgid "Balcony (m²)"
+msgstr "Balcone (m²)"
+
+msgid "Building identifier"
+msgstr "Identificativo edificio"
+
+msgid "Building rooftop PV screening is unavailable; municipal solar is a separate area-level estimate."
+msgstr "Lo screening fotovoltaico delle coperture non è disponibile; il dato solare comunale è una stima distinta a livello territoriale."
+
+msgid "Building {n}"
+msgstr "Edificio {n}"
+
+msgid "Cellar (m²)"
+msgstr "Cantina (m²)"
+
+msgid "Choose a mapped building"
+msgstr "Scegli un edificio mappato"
+
+msgid "Choose the surface basis"
+msgstr "Scegli la base della superficie"
+
+msgid "Choose the surface basis before confirming."
+msgstr "Scegli la base della superficie prima di confermare."
+
+msgid "Combined annual production range"
+msgstr "Intervallo di produzione annua totale"
+
+msgid "Combined illustrative net present value"
+msgstr "Valore attuale netto totale indicativo"
+
+msgid "Combined illustrative upfront cost"
+msgstr "Costo iniziale totale indicativo"
+
+msgid "Combined screened capacity range"
+msgstr "Intervallo di potenza totale analizzata"
+
+msgid "Commercial surface"
+msgstr "Superficie commerciale"
+
+msgid "Confirm estimate"
+msgstr "Conferma la stima"
+
+msgid "Confirm this unit"
+msgstr "Conferma questa unità"
+
+msgid "Confirmed SISTER unit total"
+msgstr "Totale delle unità SISTER confermate"
+
+msgid "Confirmed indicative value"
+msgstr "Valore indicativo confermato"
+
+msgid "Confirmed unit estimate"
+msgstr "Stima dell'unità confermata"
+
+msgid "Counts describe the census section containing the parcel, not this parcel or household."
+msgstr "I conteggi descrivono la sezione censuaria che contiene la particella, non la particella o il nucleo familiare."
+
+msgid "Cultural-heritage records are unavailable until source, licence and geometry review is complete."
+msgstr "I dati sui beni culturali non sono disponibili finché non saranno verificati fonte, licenza e geometrie."
+
+msgid "Dashed line: mean monthly rent per m²."
+msgstr "Linea tratteggiata: canone mensile medio per m²."
+
+msgid "Delete failed"
+msgstr "Eliminazione non riuscita"
+
+msgid "Delete from archive"
+msgstr "Elimina dall'archivio"
+
+msgid "Distance"
+msgstr "Distanza"
+
+msgid "Distance method"
+msgstr "Metodo di calcolo della distanza"
+
+msgid "Document catalogue is temporarily unavailable."
+msgstr "Il catalogo dei documenti non è temporaneamente disponibile."
+
+msgid "Documents ({n})"
+msgstr "Documenti ({n})"
+
+msgid "Enter a measured surface"
+msgstr "Inserisci una superficie misurata"
+
+msgid "Estimated annual rent"
+msgstr "Canone annuo stimato"
+
+msgid "Estimated median income"
+msgstr "Intervallo mediano del reddito stimato"
+
+msgid "Footprint area"
+msgstr "Superficie dell'impronta"
+
+msgid "Footprint area is not floor or commercial surface; use it only after review."
+msgstr "La superficie dell'impronta non è la superficie calpestabile o commerciale; usala solo dopo averla verificata."
+
+msgid "From document {date}"
+msgstr "Dal documento del {date}"
+
+msgid "Garden (m²)"
+msgstr "Giardino (m²)"
+
+msgid "Generate and archive"
+msgstr "Genera e archivia"
+
+msgid "Generating document…"
+msgstr "Generazione del documento…"
+
+msgid "Geometry precision"
+msgstr "Precisione della geometria"
+
+msgid "Geometry type"
+msgstr "Tipo di geometria"
+
+msgid "Gross rental yield before costs and taxes"
+msgstr "Resa lorda da locazione prima di costi e imposte"
+
+msgid "Gross surface"
+msgstr "Superficie lorda"
+
+msgid "Gross yield before costs and taxes"
+msgstr "Resa lorda prima di costi e imposte"
+
+msgid "I confirm these valuation inputs"
+msgstr "Confermo questi dati di valutazione"
+
+msgid "Illustrative levelized cost"
+msgstr "Costo livellato indicativo"
+
+msgid "Illustrative net present value"
+msgstr "Valore attuale netto indicativo"
+
+msgid "Illustrative simple payback"
+msgstr "Tempo di rientro semplice indicativo"
+
+msgid "Illustrative upfront cost"
+msgstr "Costo iniziale indicativo"
+
+msgid "Land Registry document archive"
+msgstr "Archivio documenti Land Registry"
+
+msgid "Last alert"
+msgstr "Ultimo avviso"
+
+msgid "Latest sale interval"
+msgstr "Ultimo intervallo di vendita"
+
+msgid "Lift"
+msgstr "Ascensore"
+
+msgid "Live confirmed estimate"
+msgstr "Stima confermata aggiornata"
+
+msgid "Live confirmed estimate differs from this document."
+msgstr "La stima confermata aggiornata è diversa da quella del documento."
+
+msgid "Live confirmed estimate matches this document."
+msgstr "La stima confermata aggiornata corrisponde a quella del documento."
+
+msgid "Local calculation"
+msgstr "Calcolo locale"
+
+msgid "My parcel documents ({n})"
+msgstr "Documenti della mia particella ({n})"
+
+msgid "Net surface"
+msgstr "Superficie netta"
+
+msgid "No documents have been archived for this parcel."
+msgstr "Non ci sono documenti archiviati per questa particella."
+
+msgid "No mapped building footprints are available for rooftop screening."
+msgstr "Non sono disponibili impronte di edifici mappate per lo screening delle coperture."
+
+msgid "No reviewed source records are available. Check coverage before interpreting this as no constraint."
+msgstr "Non sono disponibili record di fonti verificati. Controlla la copertura prima di interpretare l'assenza come assenza di vincoli."
+
+msgid "No surface conversion or accessory coefficients are applied. Balcony, terrace, garden, cellar, attic, floor and lift are recorded for review only."
+msgstr "Non vengono applicate conversioni di superficie né coefficienti per pertinenze. Balcone, terrazza, giardino, cantina, soffitta, piano e ascensore sono registrati solo per la verifica."
+
+msgid "Not identifiable from the available grouped brackets"
+msgstr "Non identificabile con le classi di reddito disponibili"
+
+msgid "Not observed"
+msgstr "Non rilevato"
+
+msgid "Notify me about fresh severe fire or DPC alerts for this parcel"
+msgstr "Avvisami in caso di nuovi incendi rilevanti o allerte DPC per questa particella"
+
+msgid "Only the largest mapped footprints are included in this response."
+msgstr "Questa risposta include solo le impronte mappate più grandi."
+
+msgid "Open parcel documents"
+msgstr "Apri i documenti della particella"
+
+msgid "Open parcel documents ({n})"
+msgstr "Apri i documenti della particella ({n})"
+
+msgid "Other buildings"
+msgstr "Altri edifici"
+
+msgid "Parcel relation"
+msgstr "Relazione con la particella"
+
+msgid "Purpose, inputs and limits"
+msgstr "Finalità, dati richiesti e limiti"
+
+msgid "Ranges use mapped footprint area and screening assumptions. Roof pitch, shading and orientation are not observed unless stated; this is not an installation design."
+msgstr "Gli intervalli usano la superficie delle impronte mappate e ipotesi di screening. Inclinazione, ombreggiamento e orientamento della copertura non sono rilevati se non indicato; non è un progetto d'impianto."
+
+msgid "Reference year"
+msgstr "Anno di riferimento"
+
+msgid "Rent uses the selected OMI monthly rent band × confirmed surface × 12. Gross yield compares annual rent with the confirmed sale band before costs and taxes."
+msgstr "Il canone usa l'intervallo OMI mensile selezionato × superficie confermata × 12. La resa lorda confronta il canone annuo con l'intervallo di vendita confermato, prima di costi e imposte."
+
+msgid "Required inputs missing: {items}"
+msgstr "Dati obbligatori mancanti: {items}"
+
+msgid "Review the quote, surface basis and measured surface, then confirm to calculate."
+msgstr "Verifica la quotazione, la base e la misura della superficie, poi conferma per calcolare."
+
+msgid "Roof orientation"
+msgstr "Orientamento della copertura"
+
+msgid "SISTER category and recorded or proxy surface provide suggestions only. Confirm each unit after checking its category, quote and surface basis."
+msgstr "La categoria SISTER e la superficie registrata o proxy forniscono solo suggerimenti. Verifica categoria, quotazione e base della superficie prima di confermare ogni unità."
+
+msgid "Sale price and rent history"
+msgstr "Storico dei prezzi di vendita e dei canoni"
+
+msgid "Screened capacity range"
+msgstr "Intervallo di potenza analizzata"
+
+msgid "Screening assumptions"
+msgstr "Ipotesi di screening"
+
+msgid "Server-calculated estimate"
+msgstr "Stima calcolata dal server"
+
+msgid "Show all sections"
+msgstr "Mostra tutte le sezioni"
+
+msgid "Sign in to generate documents or view your archive."
+msgstr "Accedi per generare documenti o consultare il tuo archivio."
+
+msgid "Snapshot figures"
+msgstr "Valori al momento della generazione"
+
+msgid "Stored valuation snapshots"
+msgstr "Stime archiviate"
+
+msgid "Suggested unit range; confirm this unit to include it"
+msgstr "Intervallo suggerito per l'unità; confermala per includerla"
+
+msgid "Surface basis"
+msgstr "Base della superficie"
+
+msgid "Terrace (m²)"
+msgstr "Terrazza (m²)"
+
+msgid "The document could not be generated. Check the required inputs."
+msgstr "Non è stato possibile generare il documento. Verifica i dati obbligatori."
+
+msgid "This parcel has {buildings} mapped buildings and {addresses} civic addresses. The combined footprint does not identify a single unit surface."
+msgstr "Questa particella ha {buildings} edifici mappati e {addresses} indirizzi civici. L'impronta totale non identifica la superficie di una singola unità."
+
+msgid "Uncertainty"
+msgstr "Incertezza"
+
+msgid "Unclassified buildings"
+msgstr "Edifici non classificati"
+
+msgid "Urban Atlas"
+msgstr "Urban Atlas"
+
+msgid "Urban Atlas coverage is not available for this location."
+msgstr "La copertura Urban Atlas non è disponibile in questa località."
+
+msgid "Urban Atlas coverage is unavailable for this location; no class share is reported."
+msgstr "La copertura Urban Atlas non è disponibile in questa località; non vengono riportate quote per classe."
+
+msgid "Urban Atlas reference year"
+msgstr "Anno di riferimento Urban Atlas"
+
+msgid "Urban Atlas scope"
+msgstr "Ambito Urban Atlas"
+
+msgid "Use building footprint ({area} m²)"
+msgstr "Usa l'impronta dell'edificio ({area} m²)"
+
+msgid "building"
+msgstr "edificio"
+
+msgid "census section"
+msgstr "sezione censuaria"
+
+msgid "user-scoped"
+msgstr "limitato all'utente"
+
+msgid "within"
+msgstr "entro"
+
+msgid "{n} individually confirmed units are included."
+msgstr "Sono incluse {n} unità confermate singolarmente."
+
+msgid "Sign in to manage parcel alerts"
+msgstr "Accedi per gestire gli avvisi della particella"
+
+msgid "Save this parcel to enable hazard alerts"
+msgstr "Salva questa particella per attivare gli avvisi di rischio"
+
+msgid "Could not update parcel alert preference"
+msgstr "Impossibile aggiornare la preferenza sugli avvisi della particella"
+
+msgid "Parcel hazard alerts enabled"
+msgstr "Avvisi di rischio della particella attivati"
+
+msgid "Parcel hazard alerts disabled"
+msgstr "Avvisi di rischio della particella disattivati"
+
+msgid "Economic assumptions"
+msgstr "Ipotesi economiche"
+
+msgid "Applied on"
+msgstr "Applicate il"
+
+msgid "Recorded for review only"
+msgstr "Registrati solo per la revisione"
+
+msgid "Rooftop screening unavailable for this building."
+msgstr "Lo screening della copertura non è disponibile per questo edificio."
+
+msgid "PVGIS is using a stale cached estimate because the current lookup failed."
+msgstr "PVGIS sta usando una stima scaduta in cache perché la richiesta aggiornata non è riuscita."
+
+msgid "Mapped building footprints"
+msgstr "Impronte di edifici mappate"
+
+msgid "Buildings with screening results"
+msgstr "Edifici con risultati di screening"
+
+msgid "Buildings without screening results"
+msgstr "Edifici senza risultati di screening"
+
+msgid "Combined illustrative levelized cost"
+msgstr "Costo livellato totale indicativo"
+
+msgid "Combined illustrative simple payback"
+msgstr "Tempo di rientro semplice totale indicativo"
+
+msgid "Land Registry illustrative defaults based on SolarScenarioAssumptions in land_registry/solar_economics.py; not current market prices or tariff forecasts"
+msgstr "Valori illustrativi predefiniti di Land Registry basati su SolarScenarioAssumptions in land_registry/solar_economics.py; non sono prezzi o tariffe di mercato correnti"
+
+msgid "Parameter set version"
+msgstr "Versione del set di parametri"
+
+msgid "Reference date"
+msgstr "Data di riferimento"
+
+msgid "No inverter or module replacement costs are included."
+msgstr "Non sono inclusi i costi di sostituzione di inverter o moduli."
