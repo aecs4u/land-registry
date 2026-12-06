@@ -1041,6 +1041,9 @@ app.include_router(auth_pages_router, prefix="/auth", tags=["auth"])
 if _AUTH_AVAILABLE:
     _clerk_pair = create_clerk_router()
     app.include_router(_clerk_pair.api_router, tags=["auth"])
+    # GET /auth/clerk/callback lives on the page router: Google (and any other
+    # Clerk sign-in) returns there to turn the Clerk session into an app session.
+    app.include_router(_clerk_pair.page_router, tags=["auth"])
 
     # POST /auth/login + /auth/logout for local (non-Clerk) accounts — the
     # theme's login form falls back to these when Clerk isn't shown, and
