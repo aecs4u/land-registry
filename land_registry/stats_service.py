@@ -221,7 +221,8 @@ _STATUS_PROBE_POLL_SECONDS = 0.02
 
 _PARCEL_DETAIL_BLOCKS = (
     "basic", "cadastral", "address", "addresses", "anncsu_addresses", "risk", "subsidence", "terrain",
-    "population", "buildings", "economics", "demographics", "land_cover",
+    "population", "worldpop_population", "buildings", "economics", "demographics", "land_cover", "urban_atlas",
+    "education_distribution", "household_size_distribution",
     "land_use", "valuation", "valuation_history", "coastal_erosion",
     "cultural_heritage", "solar", "poi", "nightlights", "opendata", "pvp",
 )
@@ -1393,6 +1394,78 @@ def _postgres_scalar(value: Any) -> Any:
     return str(value)
 
 
+def _income_median_from_brackets(
+    distribution: list[Dict[str, Any]], taxpayers: Any, reference_year: Any
+) -> Dict[str, Any]:
+    """Return a conservative 50th-percentile bracket bound, not a point.
+
+    IRPEF's top interval is open-ended and the grouped table does not reveal
+    within-bracket positions. Use the inverse-CDF convention (first bracket
+    whose cumulative count reaches ceil(N / 2)) and report its bounds, never a
+    midpoint presented as an observed median.
+    """
+    bounds = {
+        "le_0": (None, 0), "0_10k": (0, 10_000), "10_15k": (10_000, 15_000),
+        "15_26k": (15_000, 26_000), "26_55k": (26_000, 55_000),
+        "55_75k": (55_000, 75_000), "75_120k": (75_000, 120_000),
+        "over_120k": (120_000, None),
+    }
+    try:
+        denominator = float(taxpayers)
+    except (TypeError, ValueError):
+        denominator = 0
+    base = {
+        "status": "not_identifiable",
+        "method": "grouped-bracket bounds",
+        "reference_year": reference_year,
+        "reason": "The available grouped brackets do not identify a finite median interval.",
+    }
+    if not math.isfinite(denominator) or denominator <= 0 or not denominator.is_integer():
+        return base
+    observed: dict[str, float] = {}
+    invalid_frequency = False
+    for row in distribution:
+        bracket = str(row.get("bracket") or "")
+        if bracket not in bounds:
+            continue
+        try:
+            frequency = float(row.get("frequency"))
+        except (TypeError, ValueError):
+            invalid_frequency = True
+            continue
+        if (
+            not math.isfinite(frequency)
+            or frequency < 0
+            or not frequency.is_integer()
+            or bracket in observed
+        ):
+            invalid_frequency = True
+            continue
+        observed[bracket] = frequency
+    expected_total = sum(observed.values())
+    if invalid_frequency or set(observed) != set(bounds) or expected_total != denominator:
+        return {
+            **base,
+            "reason": "Income bracket counts are incomplete or do not account for all taxpayers.",
+        }
+    cumulative = 0
+    percentile_rank = math.ceil(denominator / 2)
+    for bracket in bounds:
+        cumulative += int(observed[bracket])
+        if cumulative >= percentile_rank:
+            lower, upper = bounds[bracket]
+            if lower is None or upper is None:
+                return {**base, "reason": f"The median falls in an open-ended {bracket} income bracket."}
+            return {
+                "status": "bounded",
+                "lower_eur": lower,
+                "upper_eur": upper,
+                "method": "inverse-CDF 50th percentile; grouped-bracket bounds; no within-bracket interpolation",
+                "reference_year": reference_year,
+            }
+    return base
+
+
 def _census_ratios(properties: Dict[str, Any]) -> Dict[str, Optional[float]]:
     """Derive the small, stable indicators used by the parcel panel."""
     def ratio(numerator: Any, denominator: Any) -> Optional[float]:
@@ -1414,6 +1487,53 @@ def _census_ratios(properties: Dict[str, Any]) -> Dict[str, Optional[float]]:
         "vacancy_rate": ratio(properties.get("a3"), properties.get("a8")),
         "avg_household_size": ratio(properties.get("p1"), properties.get("pf1")),
     }
+
+
+def _census_distribution(
+    properties: Dict[str, Any], denominator_key: str, categories: tuple[tuple[str, str], ...]
+) -> Optional[list[Dict[str, Any]]]:
+    """Return a distribution only when every official count reconciles exactly.
+
+    ISTAT's section table publishes the education and household-size component
+    counts. A partial set or a total that does not reconcile is not a complete
+    distribution and must stay unavailable rather than being renormalised.
+    """
+    try:
+        denominator_value = float(properties.get(denominator_key))
+        counts = [float(properties.get(key)) for _, key in categories]
+    except (TypeError, ValueError):
+        return None
+    values = [denominator_value, *counts]
+    if any(not math.isfinite(value) or value < 0 or not value.is_integer() for value in values):
+        return None
+    if denominator_value <= 0 or abs(sum(counts) - denominator_value) > 0.5:
+        return None
+    denominator = int(denominator_value)
+    return [
+        {"label": label, "count": int(count), "share": count / denominator}
+        for (label, _), count in zip(categories, counts, strict=True)
+    ]
+
+
+def _census_education_distribution(properties: Dict[str, Any]) -> Optional[list[Dict[str, Any]]]:
+    return _census_distribution(properties, "p83", (
+        ("No qualification", "p86"),
+        ("Primary", "p87"),
+        ("Lower secondary", "p88"),
+        ("Upper secondary or vocational", "p89"),
+        ("Tertiary", "p90"),
+    ))
+
+
+def _census_household_size_distribution(properties: Dict[str, Any]) -> Optional[list[Dict[str, Any]]]:
+    return _census_distribution(properties, "pf1", (
+        ("1 person", "pf3"),
+        ("2 people", "pf4"),
+        ("3 people", "pf5"),
+        ("4 people", "pf6"),
+        ("5 people", "pf7"),
+        ("6 or more people", "pf8"),
+    ))
 
 
 class _PostgresStatsSourcePlaceholder(_PostgresPoiSource):
@@ -2654,8 +2774,8 @@ class _AsyncPostgresSource:
     async def omi_zone_quote_history(
         self, cadastral_code: str, zone_code: str
     ) -> Optional[Dict[str, Any]]:
-        """Read OMI history from the stats FDW, then its canonical snapshot."""
-        omi_relations = ("omi.zone_municipality", "omi.zone_version", "omi.quotation_fact")
+        """Read OMI history through the source database's stable v2 export views."""
+        omi_relations = ("omi_v2_ref.v_zone_period", "omi_v2_ref.v_quotation")
         if await self._relations_available(omi_relations, database="omi"):
             code = (cadastral_code or "").strip().upper()
             zone = (zone_code or "").strip().upper()
@@ -2698,18 +2818,7 @@ class _AsyncPostgresSource:
                     "source": "Agenzia delle Entrate OMI via the omi source database",
                 }
 
-        # The Stats-side canonical OMI facts are gone: fall back to the published zone snapshot.
-        snapshot = await self._zornade_omi_quotes_by_cadastral_code(cadastral_code)
-        if snapshot is None:
-            return None
-        return {
-            **snapshot,
-            "zona": zone_code,
-            "quotes": [
-                quote for quote in snapshot.get("quotes", [])
-                if str(quote.get("zona") or "").strip().upper() == zone_code.strip().upper()
-            ],
-        }
+        return None
 
     async def _omi_istat_code(self, cadastral_code: str) -> Optional[str]:
         """Resolve a Belfiore (or numeric ISTAT) code to the ISTAT municipality key used by ``omi``.
@@ -2738,7 +2847,7 @@ class _AsyncPostgresSource:
         return str(row["code"]) if row is not None else None
 
     async def omi_quotes_by_cadastral_code(self, cadastral_code: str) -> Optional[Dict[str, Any]]:
-        omi_relations = ("omi.zone_municipality", "omi.zone_version", "omi.quotation_fact")
+        omi_relations = ("omi_v2_ref.v_zone_period", "omi_v2_ref.v_quotation")
         if await self._relations_available(omi_relations, database="omi"):
             code = (cadastral_code or "").strip().upper()
             istat_code = await self._omi_istat_code(code)
@@ -2789,60 +2898,7 @@ class _AsyncPostgresSource:
                     "source": "Agenzia delle Entrate OMI via aecs4u-stats.omi foreign tables",
                 }
 
-        # The Stats-side canonical OMI facts are gone: fall back to the published zone snapshot.
-        return await self._zornade_omi_quotes_by_cadastral_code(cadastral_code)
-
-    @_on_database("zornade")
-    async def _zornade_omi_quotes_by_cadastral_code(
-        self, cadastral_code: str
-    ) -> Optional[Dict[str, Any]]:
-        """Read the current OMI quote fields carried by the published zone table.
-
-        Deprecated (2026-10-21): reads the Zornade-sourced stats_export.zornade_zone_omi. It remains
-        the fallback when the canonical quote tables are missing or empty.
-        """
-        if not await self._relations_available(("stats_export.zornade_zone_omi",)):
-            return None
-        rows = await self._fetch(
-            """
-            SELECT codzona, cod_tip_prev, descr_tipologia_en, stato_prev,
-                   compr_min, compr_max, loc_min, loc_max
-            FROM stats_export.zornade_zone_omi
-            WHERE UPPER(codcom) = UPPER(%s)
-            ORDER BY codzona, cod_tip_prev, stato_prev
-            """,
-            (cadastral_code.strip().upper(),),
-        )
-        if not rows:
-            return None
-        quotes = []
-        for row in rows:
-            price_min = _postgres_scalar(row["compr_min"])
-            price_max = _postgres_scalar(row["compr_max"])
-            rent_min = _postgres_scalar(row["loc_min"])
-            rent_max = _postgres_scalar(row["loc_max"])
-            if all(value in (None, "") for value in (price_min, price_max, rent_min, rent_max)):
-                continue
-            quotes.append({
-                "zona": row["codzona"],
-                "period": None,
-                "anno": None,
-                "semestre": None,
-                "cod_tipologia": row["cod_tip_prev"],
-                "tipologia": row["descr_tipologia_en"] or row["cod_tip_prev"],
-                "stato_conservazione": row["stato_prev"],
-                "prezzo_min": price_min,
-                "prezzo_max": price_max,
-                "locazione_min": rent_min,
-                "locazione_max": rent_max,
-            })
-        return {
-            "comune": cadastral_code,
-            "zona": None,
-            "quotes": quotes,
-            "dataset_version": None,
-            "source": "Agenzia delle Entrate OMI current zone snapshot via aecs4u-stats PostgreSQL",
-        }
+        return None
 
     @_on_database("hazards")
     async def hazard_polygons_in_bbox(
@@ -3020,7 +3076,7 @@ class _AsyncPostgresSource:
             "pga_p84_g": row["value_p84"],
         }
 
-    @_on_database("zornade")
+    @_on_database("omi")
     async def omi_zone_at_point(
         self,
         province: str,
@@ -3028,31 +3084,24 @@ class _AsyncPostgresSource:
         lng: float,
         cadastral_code: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Resolve an OMI zone from the current PostGIS zone table.
-
-        Deprecated (2026-10-21): the table is the Zornade-sourced stats_export.zornade_zone_omi.
-        """
-        if not await self._relations_available(("stats_export.zornade_zone_omi",)):
+        """Resolve a point against the current OMI v2 zone-geometry export."""
+        relation = "omi_v2_ref.v_zone_geometry"
+        if not await self._relations_available((relation,), database="omi"):
             return None
-        code_filter = "AND UPPER(codcom) = UPPER(%s)" if cadastral_code else ""
-        params: tuple = (lng, lat)
-        if cadastral_code:
-            params += (cadastral_code.strip().upper(),)
-        row = await self._fetchrow(
-            f"""
-            SELECT codzona, zona_descr
-            FROM stats_export.zornade_zone_omi
+        row = await self._fetchrow_in(
+            "omi",
+            """
+            SELECT zone_code, zone_description, source_feature_id, municipality_name
+            FROM omi_v2_ref.v_zone_geometry AS zone
             WHERE ST_Covers(
-                geom,
-                ST_Transform(
-                    ST_SetSRID(ST_MakePoint(%s, %s), 4326),
-                    ST_SRID(geom)
-                )
+                zone.geom,
+                ST_Transform(ST_SetSRID(ST_MakePoint(%s, %s), 4326), ST_SRID(zone.geom))
             )
-            {code_filter}
+              AND (%s::text IS NULL OR upper(trim(zone.cadastral_municipality_code)) = upper(%s))
+            ORDER BY zone.source_feature_id
             LIMIT 1
             """,
-            params,
+            (lng, lat, (cadastral_code or "").strip() or None, (cadastral_code or "").strip() or None),
         )
         if row is None:
             return None
@@ -3060,11 +3109,13 @@ class _AsyncPostgresSource:
             "province": province,
             "point": {"lat": lat, "lng": lng},
             "matched": True,
-            "zone": row["codzona"],
-            "description": row["zona_descr"],
-            "source": "Agenzia delle Entrate OMI zones via aecs4u-stats PostgreSQL",
-            "match_method": "PostGIS ST_Covers",
-            "spatial_resolution": "OMI zone polygon",
+            "zone": row["zone_code"],
+            "description": row["zone_description"],
+            "source_feature_id": row["source_feature_id"],
+            "municipality_name": row["municipality_name"],
+            "source": "Agenzia delle Entrate OMI v2 zone geometry export",
+            "match_method": "point_in_polygon",
+            "spatial_resolution": "OMI zone polygon; check approximate boundary geometry",
         }
 
     async def income_profile_by_cadastral_code(self, cadastral_code: str) -> Optional[Dict[str, Any]]:
@@ -3176,6 +3227,7 @@ class _AsyncPostgresSource:
                 pct = None
             distribution.append({"bracket": label, "frequency": frequency, "pct": pct})
         year = _postgres_scalar(row["anno"])
+        estimated_median = _income_median_from_brackets(distribution, taxpayers, year)
         reference_averages = await self._income_reference_averages(
             year=int(year),
             cadastral_code=str(row["cod_catastale"] or cadastral_code),
@@ -3200,6 +3252,7 @@ class _AsyncPostgresSource:
             "income_reference_averages": reference_averages,
             "benchmark_average_income_eur": national_average,
             "income_distribution": distribution,
+            "estimated_median_income": estimated_median,
             "dataset_version": f"MEF_IRPEF_{year}" if year is not None else None,
             "source": "MEF/IRPEF via aecs4u-stats PostgreSQL mef_irpef.irpef_comuni",
         }
@@ -3465,7 +3518,7 @@ class _AsyncPostgresSource:
             return None
         if omi is None:
             try:
-                omi = await self._zornade_omi_quotes_by_cadastral_code(cadastral_code)
+                omi = await self.omi_quotes_by_cadastral_code(cadastral_code)
             except Exception:
                 omi = None
         try:
@@ -3715,41 +3768,39 @@ async def aget_omi_quotes(comune: str, zona: Optional[str] = None) -> Dict[str, 
     return await asyncio.to_thread(get_omi_quotes, comune, zona=zona, use_postgres=False)
 
 
-_OMI_QUOTE_FROM = """
-    FROM omi.zone_municipality AS zm
-    JOIN omi.zone_version AS z ON z.zone_municipality_id = zm.zone_municipality_id
-    JOIN omi.period AS p ON p.period_id = z.period_id
-    JOIN omi.quotation_fact AS f ON f.zone_version_id = z.zone_version_id
-    LEFT JOIN omi.property_type AS pt ON pt.property_type_id = f.property_type_id
-    LEFT JOIN omi.conservation_status AS cs ON cs.conservation_status_id = f.conservation_status_id
-    LEFT JOIN omi.prevalent_state AS ps ON ps.prevalent_state_id = f.prevalent_state_id
-"""
 _OMI_QUOTE_COLUMNS = """
-    p.year AS anno, p.semester AS semestre, z.zone_name AS zona,
-    pt.source_code AS cod_tipologia, pt.type_name AS tipologia,
-    cs.status_code AS stato_conservazione, ps.state_code AS stato_prevalente,
-    f.purchase_min::float8 AS prezzo_min, f.purchase_max::float8 AS prezzo_max,
-    f.rental_min::float8 AS locazione_min, f.rental_max::float8 AS locazione_max
+    quotation.year AS anno, quotation.semester AS semestre,
+    quotation.zone_name AS zona,
+    quotation.property_type_code AS cod_tipologia,
+    quotation.property_type AS tipologia,
+    quotation.conservation_status_code AS stato_conservazione,
+    quotation.prevalent_state_code AS stato_prevalente,
+    quotation.purchase_min::float8 AS prezzo_min,
+    quotation.purchase_max::float8 AS prezzo_max,
+    quotation.rental_min::float8 AS locazione_min,
+    quotation.rental_max::float8 AS locazione_max
 """
-# Normalised OMI tables, keyed by the 6-digit ISTAT municipality key.
+# Public OMI v2 export views, keyed by the 6-digit ISTAT municipality key.
 _OMI_ZONE_HISTORY_SQL = (
-    "SELECT" + _OMI_QUOTE_COLUMNS + _OMI_QUOTE_FROM
-    + "WHERE zm.istat_code = %s AND z.zone_name = %s "
-    + "ORDER BY p.year, p.semester, pt.source_code, cs.status_code"
+    "SELECT" + _OMI_QUOTE_COLUMNS
+    + "FROM omi_v2_ref.v_quotation AS quotation "
+    + "WHERE quotation.istat_code = %s AND upper(trim(quotation.zone_name)) = upper(%s) "
+    + "ORDER BY quotation.year, quotation.semester, quotation.property_type_code, "
+      "quotation.conservation_status_code"
 )
 _OMI_LATEST_PERIOD_SQL = """
-    SELECT p.year AS anno, p.semester AS semestre
-    FROM omi.zone_municipality AS zm
-    JOIN omi.zone_version AS z ON z.zone_municipality_id = zm.zone_municipality_id
-    JOIN omi.period AS p ON p.period_id = z.period_id
-    WHERE zm.istat_code = %s
-    ORDER BY p.year DESC, p.semester DESC
+    SELECT year AS anno, semester AS semestre
+    FROM omi_v2_ref.v_zone_period
+    WHERE istat_code = %s
+    ORDER BY year DESC, semester DESC
     LIMIT 1
 """
 _OMI_LATEST_QUOTES_SQL = (
-    "SELECT" + _OMI_QUOTE_COLUMNS + _OMI_QUOTE_FROM
-    + "WHERE zm.istat_code = %s AND p.year = %s AND p.semester = %s "
-    + "ORDER BY z.zone_name, pt.source_code, cs.status_code"
+    "SELECT" + _OMI_QUOTE_COLUMNS
+    + "FROM omi_v2_ref.v_quotation AS quotation "
+    + "WHERE quotation.istat_code = %s AND quotation.year = %s AND quotation.semester = %s "
+    + "ORDER BY quotation.zone_name, quotation.property_type_code, "
+      "quotation.conservation_status_code"
 )
 
 
@@ -8106,6 +8157,7 @@ def get_active_fires(radius_km: float = 50.0, lat: Optional[float] = None, lng: 
         "count": len(detections),
         "detections": detections,
         "source": "NASA FIRMS VIIRS NOAA-21 NRT via aecs4u-stats",
+        "source_url": "https://firms.modaps.eosdis.nasa.gov/map/",
         "source_product": source_product,
     }
 
@@ -8726,25 +8778,65 @@ async def aget_parcel_terrain(
     return await asyncio.to_thread(_terrain_detail_block, parcel, municipality)
 
 
-def _unavailable_land_cover_block(reason: str) -> Dict[str, Any]:
+def _unavailable_land_cover_block(
+    reason: str, *, urban_atlas: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     block = _detail_block(
         source=_CORINE_SOURCE,
         dataset_version="CLC2018_V2020_20u1",
         spatial_resolution="25 ha minimum mapping unit; 100 m minimum width",
         match_method="area_weighted_intersection",
     )
-    block.update({"source_url": _CORINE_PRODUCT_URL, "reason": reason})
+    block.update({
+        "source_url": _CORINE_PRODUCT_URL,
+        "reason": reason,
+        "urban_atlas": urban_atlas if urban_atlas is not None else _urban_atlas_unavailable(),
+    })
     return block
+
+
+def _urban_atlas_unavailable(reason: str = "source_not_provisioned") -> Dict[str, Any]:
+    """Keep the functional-urban-area product visible without implying coverage."""
+    return {
+        "status": "unavailable",
+        "reference_year": 2021,
+        "dataset_version": "Urban Atlas Land Cover/Land Use V1",
+        "scope": "Functional Urban Areas only",
+        "spatial_resolution": "0.25 ha urban and 1 ha rural minimum mapping units; EPSG:3035",
+        "source": "Copernicus Land Monitoring Service — Urban Atlas",
+        "source_url": "https://land.copernicus.eu/en/products/urban-atlas/urban-atlas-2021",
+        "terms_url": "https://land.copernicus.eu/en/data-policy",
+        "citation": "Urban Atlas Land Cover/Land Use 2021; DOI 10.2909/05ae1ee1-e550-4e66-b74d-4926322d981a",
+        "reuse_terms": (
+            "Copernicus Land Monitoring Service products are full, open and free. Attribute the source and DOI, "
+            "state modifications, and do not imply European Union endorsement."
+        ),
+        "attribution": (
+            "Generated using European Union's Copernicus Land Monitoring Service information; "
+            "Urban Atlas Land Cover/Land Use 2021, DOI 10.2909/05ae1ee1-e550-4e66-b74d-4926322d981a."
+        ),
+        "reason": reason,
+    }
 
 
 def _land_cover_detail_block(
     parcel: Dict[str, Any], municipality: Optional[Dict[str, Any]]
 ) -> Dict[str, Any]:
     geometry = parcel.get("geometry")
+    if geometry:
+        try:
+            from land_registry.urban_atlas import urban_atlas_for_geometry
+
+            urban_atlas = urban_atlas_for_geometry(geometry)
+        except Exception:
+            logger.debug("Urban Atlas query unavailable", exc_info=True)
+            urban_atlas = _urban_atlas_unavailable("source_temporarily_unavailable")
+    else:
+        urban_atlas = _urban_atlas_unavailable("parcel_geometry_unavailable")
     if not geometry:
-        return _unavailable_land_cover_block("parcel_geometry_unavailable")
+        return _unavailable_land_cover_block("parcel_geometry_unavailable", urban_atlas=urban_atlas)
     if _corine is None:
-        return _unavailable_land_cover_block("not_supported")
+        return _unavailable_land_cover_block("not_supported", urban_atlas=urban_atlas)
     props = parcel.get("properties") or {}
     region = (
         (municipality or {}).get("region")
@@ -8753,22 +8845,22 @@ def _land_cover_detail_block(
         or props.get("region_name")
     )
     if not region:
-        return _unavailable_land_cover_block("region_unavailable")
+        return _unavailable_land_cover_block("region_unavailable", urban_atlas=urban_atlas)
     try:
         status = _corine.corine_db_status(region)
     except (OSError, ValueError, TypeError):
         logger.debug("CORINE region could not be resolved: %s", region, exc_info=True)
-        return _unavailable_land_cover_block("region_unavailable")
+        return _unavailable_land_cover_block("region_unavailable", urban_atlas=urban_atlas)
     if not status.ready:
         reason = "not_built" if status.state == "missing" else "store_unavailable"
-        return _unavailable_land_cover_block(reason)
+        return _unavailable_land_cover_block(reason, urban_atlas=urban_atlas)
     try:
         data = _corine.land_cover_for_geometry(geometry, region)
     except (OSError, ValueError, TypeError):
         logger.debug("CORINE query failed for parcel", exc_info=True)
-        return _unavailable_land_cover_block("query_failed")
+        return _unavailable_land_cover_block("query_failed", urban_atlas=urban_atlas)
     if not data:
-        return _unavailable_land_cover_block("no_matching_polygon")
+        return _unavailable_land_cover_block("no_matching_polygon", urban_atlas=urban_atlas)
     coverage = "full" if float(data.get("coverage_pct") or 0) >= 99.0 else "partial"
     block = _detail_block(
         data,
@@ -8782,6 +8874,7 @@ def _land_cover_detail_block(
     block.update({
         "source_url": _CORINE_PRODUCT_URL,
         "attribution": "Copernicus Land Monitoring Service — CORINE Land Cover 2018; DOI 10.2909/71c95a07-e296-44fc-b22b-415f42acfdf0",
+        "urban_atlas": urban_atlas,
     })
     return block
 
@@ -9483,9 +9576,24 @@ def _build_parcel_enrichment(
             "point": point,
             "matched": True,
             "zone": postgres_omi["omi_zone_key"],
-            "source": postgres_omi.get("source") or "aecs4u-stats PostgreSQL zornade.zornade_zone_omi",
+            "source": postgres_omi.get("source") or "Agenzia delle Entrate OMI v2 zone geometry export",
         }
     census = postgres_census or _census_section_for_parcel(point, municipality)
+    census_properties = (census or {}).get("properties") if isinstance(census, dict) else None
+    if isinstance(census_properties, dict):
+        # Keep raw ISTAT counts as the source of truth; these derived arrays
+        # are exposed only when every category reconciles to its denominator.
+        census = {**census, "properties": dict(census_properties)}
+        census["properties"]["education_distribution"] = _census_education_distribution(census_properties)
+        census["properties"]["household_size_distribution"] = _census_household_size_distribution(census_properties)
+    else:
+        census_properties = {}
+    education_distribution = _census_education_distribution(census_properties)
+    household_size_distribution = _census_household_size_distribution(census_properties)
+    census_source = (
+        "ISTAT Permanent Census 2021 via aecs4u-stats PostgreSQL"
+        if postgres_census else "ISTAT Permanent Census 2021 via aecs4u-stats"
+    )
     tax_facts = (postgres_context or {}).get("tax_facts") or []
     tax_years = [row.get("year") for row in tax_facts if row.get("year") is not None]
     latest_tax_year = max(tax_years) if tax_years else None
@@ -9619,8 +9727,7 @@ def _build_parcel_enrichment(
         ),
         "population": _detail_block(
             census,
-            source="ISTAT Permanent Census 2021 via aecs4u-stats PostgreSQL"
-            if postgres_census else "ISTAT Basi Territoriali 2021",
+            source=census_source,
             dataset_version=census_dataset_version,
             model_version="centroid_to_census_section_v1",
             spatial_resolution="ISTAT census section 2021",
@@ -9629,10 +9736,17 @@ def _build_parcel_enrichment(
             },
             match_method="centroid",
         ),
+        "worldpop_population": _detail_block(
+            source="WorldPop API",
+            dataset_version="WorldPop Global2 R2025A, 100 m",
+            model_version="WorldPop Global2 R2025A",
+            spatial_resolution="Modelled population grid, 100 m",
+            match_method="polygon_aggregation_on_demand",
+            reason="loaded_on_demand",
+        ),
         "demographics": _detail_block(
             census,
-            source="ISTAT Permanent Census 2021 via aecs4u-stats PostgreSQL"
-            if postgres_census else "ISTAT Basi Territoriali 2021",
+            source=census_source,
             dataset_version=census_dataset_version,
             spatial_resolution="ISTAT census section 2021",
             benchmarks={
@@ -9640,6 +9754,41 @@ def _build_parcel_enrichment(
             },
             match_method="centroid",
         ),
+        "urban_atlas": {
+            **_detail_block(
+                source="Copernicus Land Monitoring Service — Urban Atlas",
+                dataset_version="Urban Atlas 2021",
+                spatial_resolution="Functional Urban Areas only",
+                match_method="area_weighted_intersection",
+                reason="source_not_provisioned",
+            ),
+            "reference_year": 2021,
+            "source_url": "https://land.copernicus.eu/en/products/urban-atlas/urban-atlas-2021",
+        },
+        "education_distribution": {
+            **_detail_block(
+                {"reference_year": 2021, "items": education_distribution} if education_distribution else None,
+                source=census_source,
+                dataset_version=census_dataset_version,
+                spatial_resolution="ISTAT census section 2021",
+                match_method="centroid",
+                available=education_distribution is not None,
+                reason="incomplete_or_non_reconciling_source_counts" if education_distribution is None else None,
+            ),
+            "reference_year": 2021,
+        },
+        "household_size_distribution": {
+            **_detail_block(
+                {"reference_year": 2021, "items": household_size_distribution} if household_size_distribution else None,
+                source=census_source,
+                dataset_version=census_dataset_version,
+                spatial_resolution="ISTAT census section 2021",
+                match_method="centroid",
+                available=household_size_distribution is not None,
+                reason="incomplete_or_non_reconciling_source_counts" if household_size_distribution is None else None,
+            ),
+            "reference_year": 2021,
+        },
         "economics": _detail_block(
             economics,
             source=(income_profile or {}).get("source") or "MEF/IRPEF via aecs4u-stats PostgreSQL",

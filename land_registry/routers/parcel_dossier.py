@@ -87,6 +87,7 @@ async def build_parcel_dossier(
     feature_id: Optional[int] = None,
     user: Any = None,
     solar_scenario: SolarEconomicsRequest | None = None,
+    document_type: str | None = None,
 ) -> Response:
     from land_registry.routers import enrichment
 
@@ -119,6 +120,7 @@ async def build_parcel_dossier(
         report_id=report_id,
         page_url=parcel_dossier.map_url(str(request.base_url), national_reference),
         saved=saved,
+        document_type=document_type,
     )
     timings["assembly_ms"] = (time.perf_counter() - phase_started) * 1000
     phase_started = time.perf_counter()
@@ -163,8 +165,14 @@ async def get_parcel_dossier(
     id: Annotated[Optional[int], Query(ge=1, description="Canonical feature id from the selected parcel")] = None,
     user=Depends(get_current_user_optional),
 ):
-    """Download the Typst parcel dossier (cover, summary, thematic sections, source register)."""
-    return await build_parcel_dossier(national_reference, request, feature_id=id, user=user)
+    """Compatibility alias for the registered parcel identity document."""
+    return await build_parcel_dossier(
+        national_reference,
+        request,
+        feature_id=id,
+        user=user,
+        document_type="identita-particella",
+    )
 
 
 @parcel_dossier_router.post("/parcel/dossier/{national_reference}")

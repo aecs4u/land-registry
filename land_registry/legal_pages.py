@@ -8,7 +8,7 @@ controller should review the wording before relying on it as a legal text.
 
 import os
 
-PAGE_KEYS = ("privacy", "terms", "help", "contact", "notifications")
+PAGE_KEYS = ("privacy", "terms", "help", "contact")
 
 
 def _contact_email() -> str:
@@ -95,11 +95,5 @@ def build_page(key: str, _) -> dict:
                     "email": _contact_email(),
                 },
             ],
-        }
-    if key == "notifications":
-        return {
-            "page_title": _("Notifications"),
-            "lead": _("You have no notifications."),
-            "sections": [],
         }
     raise KeyError(key)

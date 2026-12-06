@@ -1688,8 +1688,10 @@
       }
       const payload = await response.json();
       state.sourceHealthChecked = true;
-      state.sourceHealthDown = payload.available === false;
       const layerHealth = Array.isArray(payload.layers) ? payload.layers : [];
+      // A configured source whose every layer fails is an outage too.
+      state.sourceHealthDown = payload.available === false
+        || (layerHealth.length > 0 && layerHealth.every((health) => !health.available));
       state.unavailableLayerIds = new Set(layerHealth.filter((health) => !health.available).map((health) => health.id));
       let removedUnavailableLayer = false;
       [...state.tileErrors].forEach((sourceId) => {
@@ -1944,6 +1946,47 @@
     return properties.national_cadastral_reference || properties.national_cadastralreference || properties.NATIONALCADASTRALREFERENCE || properties.canonical_reference || properties.national_reference || null;
   }
 
+  function syncSelectedParcelControls() {
+    const reference = state.selectedReference;
+    const savedItem = reference
+      ? state.shortlistItems.find((item) => shortlistReference(item) === reference)
+      : null;
+    state.savedReference = savedItem ? reference : null;
+    const saveButton = $('parcelSaveButton');
+    if (saveButton) {
+      setActionUnavailable(saveButton, Boolean(savedItem));
+      saveButton.textContent = savedItem ? tr('Saved') : tr('Save parcel');
+    }
+    const alertOptIn = $('parcelHazardAlertsOptIn');
+    if (alertOptIn) {
+      alertOptIn.checked = Boolean(savedItem?.hazard_alerts_opt_in);
+      alertOptIn.disabled = !window.landRegistrySignedIn
+        || (!window.landRegistryParcelAlertsEnabled && !savedItem?.hazard_alerts_opt_in);
+      alertOptIn.dataset.savedParcelId = savedItem ? String(savedItem.id) : '';
+    }
+  }
+
+  let parcelPanelLoadPromise = null;
+  let pendingParcelPanelReadModel = null;
+
+  function ensureParcelPanelLoaded() {
+    if (window.ParcelPanel) return Promise.resolve(window.ParcelPanel);
+    if (parcelPanelLoadPromise) return parcelPanelLoadPromise;
+    const panelElement = $('directParcelPanel');
+    const coreUrl = panelElement?.dataset.parcelPanelCoreSrc;
+    const scriptUrl = panelElement?.dataset.parcelPanelScriptSrc;
+    if (!coreUrl || !scriptUrl) return Promise.reject(new Error('Parcel panel asset URLs are missing'));
+    parcelPanelLoadPromise = loadScriptOnce(coreUrl).then(() => loadScriptOnce(scriptUrl)).then(() => {
+      if (!window.ParcelPanel) throw new Error('Parcel panel script did not initialize');
+      window.ParcelPanel.mount({ content: $('directParcelContent'), nav: $('parcelSectionNav'), strip: $('parcelStatStrip'), tr });
+      return window.ParcelPanel;
+    }).catch((error) => {
+      parcelPanelLoadPromise = null;
+      throw error;
+    });
+    return parcelPanelLoadPromise;
+  }
+
   // The parcel panel is a side sheet whose sections load independently
   // (static/parcel-panel.js). This function owns the page-level glue: title,
   // links, action buttons and the hand-over of the parcel read model. It is
@@ -1958,9 +2001,20 @@
     const props = feature?.properties || {};
     const reference = state.selectedReference || referenceFrom(props) || null;
     if (enrichment) {
-      window.ParcelPanel?.setReadModel(enrichment);
+      if (state.selectedFeature !== feature) return;
+      if (window.ParcelPanel) window.ParcelPanel.setReadModel(enrichment);
+      else pendingParcelPanelReadModel = { reference, model: enrichment };
       return;
     }
+    pendingParcelPanelReadModel = null;
+    const documentCount = $('parcelDocumentsCount');
+    if (documentCount) {
+      documentCount.hidden = true;
+      documentCount.textContent = '';
+    }
+    $('parcelDocumentsButton')?.setAttribute('aria-label', tr('Open parcel documents'));
+    const documentsButton = $('parcelDocumentsButton');
+    if (documentsButton) documentsButton.title = tr('Open parcel documents');
     // ParcelPanel.show restores section fragments and scrolls to their target.
     // Reveal the sheet first so the browser can calculate the scroll position.
     $('directParcelPanel').hidden = false;
@@ -1973,8 +2027,20 @@
       // Without a reference there is no read model to wait for.
       if (!reference) window.ParcelPanel.setReadModel({ unavailable: true });
     } else {
-      // The panel script failed to load: identity is still useful.
+      // Keep parcel identity immediate while the larger details component loads on demand.
       $('directParcelContent').textContent = [reference, municipality].filter(Boolean).join(' · ') || tr('Parcel details');
+      ensureParcelPanelLoaded().then((panel) => {
+        if (state.selectedReference !== reference || state.selectedFeature !== feature) return;
+        panel.show(feature, { reference, featureId: feature.id ?? props.id ?? null });
+        if (pendingParcelPanelReadModel?.reference === reference) {
+          panel.setReadModel(pendingParcelPanelReadModel.model);
+          pendingParcelPanelReadModel = null;
+        } else if (!reference) {
+          panel.setReadModel({ unavailable: true });
+        }
+      }).catch((error) => {
+        console.warn('Parcel details panel could not be loaded', error);
+      });
     }
     $('legacyAnalysisLink').href = `/map?panel=table&parcel=${encodeURIComponent(reference || '')}`;
     const reportLink = $('parcelReportLink');
@@ -1987,9 +2053,7 @@
       : '#';
     reportLink.setAttribute('aria-disabled', String(!reference));
     reportLink.tabIndex = reference ? 0 : -1;
-    const saved = state.savedReference === reference;
-    setActionUnavailable($('parcelSaveButton'), saved);
-    $('parcelSaveButton').textContent = saved ? tr('Saved') : tr('Save parcel');
+    syncSelectedParcelControls();
     syncFavoriteButton();
     $('directParcelPanel').hidden = false;
     $('mapHelpNote').hidden = true;
@@ -3413,6 +3477,7 @@
           source: 'cadastral',
           national_reference: reference,
           label: `Parcel ${reference}`,
+          hazard_alerts_opt_in: Boolean($('parcelHazardAlertsOptIn')?.checked),
           geometry: state.selectedFeature?.geometry || null,
         }),
       });
@@ -3421,6 +3486,7 @@
         state.savedReference = reference;
         button.textContent = tr('Already saved');
         mapStatus('Parcel already saved');
+        await loadShortlist();
         return;
       }
       if (!response.ok) throw new Error('Could not save parcel');
@@ -3433,6 +3499,46 @@
       button.textContent = tr('Save parcel');
       mapStatus(error.message || 'Could not save parcel', true);
     } finally { button.removeAttribute('aria-busy'); task.finish(); }
+  }
+
+  async function updateSelectedParcelAlertOptIn(event) {
+    const checkbox = event.currentTarget;
+    const reference = state.selectedReference;
+    if (!reference || !window.landRegistrySignedIn) {
+      checkbox.checked = false;
+      mapStatus('Sign in to manage parcel alerts', true);
+      return;
+    }
+    let item = state.shortlistItems.find((entry) => shortlistReference(entry) === reference);
+    if (!item) {
+      await loadShortlist();
+      item = state.shortlistItems.find((entry) => shortlistReference(entry) === reference);
+    }
+    if (!item) {
+      // The preference will be stored with the parcel when the user saves it.
+      mapStatus('Save this parcel to enable hazard alerts');
+      return;
+    }
+    checkbox.disabled = true;
+    try {
+      const response = await fetch(`/api/v1/saved-parcels/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hazard_alerts_opt_in: checkbox.checked }),
+      });
+      if (!response.ok) throw new Error('Could not update parcel alert preference');
+      const updated = await response.json();
+      item.hazard_alerts_opt_in = Boolean(updated.hazard_alerts_opt_in);
+      checkbox.checked = item.hazard_alerts_opt_in;
+      mapStatus(checkbox.checked ? 'Parcel hazard alerts enabled' : 'Parcel hazard alerts disabled');
+      renderShortlist();
+    } catch (error) {
+      checkbox.checked = Boolean(item.hazard_alerts_opt_in);
+      mapStatus(error.message || 'Could not update parcel alert preference', true);
+    } finally {
+      checkbox.disabled = !window.landRegistrySignedIn
+        || (!window.landRegistryParcelAlertsEnabled && !item.hazard_alerts_opt_in);
+    }
   }
 
   async function downloadParcelReport(event) {
@@ -3560,6 +3666,11 @@
       return `<option value="${escapeHtml(value)}"${value === itemStatus ? ' selected' : ''}>${escapeHtml(tr(status.label || value))}</option>`;
     }).join('');
     const itemPriority = item.priority == null ? '' : String(item.priority);
+    const alertPolicyNoteId = `parcelAlertPolicy-${String(item.id)}`;
+    const alertOptInDisabled = !window.landRegistryParcelAlertsEnabled && !item.hazard_alerts_opt_in;
+    const alertPolicyNote = !window.landRegistryParcelAlertsEnabled
+      ? `<small id="${escapeHtml(alertPolicyNoteId)}" class="parcel-alert-policy-note" role="note">${escapeHtml(tr('Parcel alerts are paused until the retention and export policy is approved.'))}</small>`
+      : '';
     const priorityOptions = `<option value=""${itemPriority === '' ? ' selected' : ''}>${escapeHtml(tr('Unset'))}</option>`
       + [1, 2, 3, 4, 5].map((priority) => `<option value="${priority}"${itemPriority === String(priority) ? ' selected' : ''}>${priority === 5 ? escapeHtml(tr('5 high')) : priority === 1 ? escapeHtml(tr('1 low')) : priority}</option>`).join('');
     return `<details class="shortlist-edit">
@@ -3569,6 +3680,8 @@
         <label><span>${escapeHtml(tr('Priority'))}</span><select name="priority">${priorityOptions}</select></label>
         <label><span>${escapeHtml(tr('Notes'))}</span><textarea name="notes" rows="3" maxlength="5000">${escapeHtml(item.notes || '')}</textarea></label>
         <label><span>${escapeHtml(tr('Tags'))}</span><input name="tags" type="text" maxlength="1019" placeholder="${escapeHtml(tr('Separate tags with commas'))}" value="${escapeHtml((item.tags || []).join(', '))}"></label>
+        <label><input name="hazard_alerts_opt_in" type="checkbox"${item.hazard_alerts_opt_in ? ' checked' : ''}${alertOptInDisabled ? ' disabled' : ''}${!window.landRegistryParcelAlertsEnabled ? ` aria-describedby="${escapeHtml(alertPolicyNoteId)}"` : ''}> ${escapeHtml(tr('Notify me about fresh severe fire or DPC alerts for this parcel'))}</label>
+        ${alertPolicyNote}
         <div class="shortlist-edit-actions">
           <button type="submit">${escapeHtml(tr('Save changes'))}</button>
           <button type="button" data-shortlist-edit-cancel>${escapeHtml(tr('Cancel'))}</button>
@@ -3582,6 +3695,7 @@
     populateShortlistStatusFilter();
     renderShortlistSummary();
     syncFavoriteButton();
+    syncSelectedParcelControls();
     const list = $('shortlistList');
     if (!list) return;
     const items = filteredShortlistItems();
@@ -3613,8 +3727,34 @@
           }),
         })
         : (item.active_hazard?.label || tr('Active hazard'));
+      const hazardDataNote = item.active_hazard
+        ? [
+          item.active_hazard.source_fresh === false ? tr('Stale source data') : '',
+          ['partial', 'incomplete'].includes(String(item.active_hazard.source_coverage || '').toLowerCase())
+            ? tr('Partial source coverage') : '',
+        ].filter(Boolean).join(' · ')
+        : '';
       const hazard = item.active_hazard
-        ? `<small class="shortlist-hazard">${escapeHtml(hazardLabel)}${hazardTime ? ` · ${escapeHtml(hazardTime)}` : ''}</small>`
+        ? `<small class="shortlist-hazard">${escapeHtml(hazardLabel)}${hazardTime ? ` · ${escapeHtml(hazardTime)}` : ''}${hazardDataNote ? ` · ${escapeHtml(hazardDataNote)}` : ''}</small>`
+        : '';
+      const lastAlert = item.last_hazard_alert
+        ? `<small class="shortlist-last-alert">${escapeHtml(tr('Last alert'))}: ${escapeHtml(item.last_hazard_alert.severity || item.last_hazard_alert.source || '')}${item.last_hazard_alert.created_at ? ` · ${escapeHtml(item.last_hazard_alert.created_at)}` : ''}</small>`
+        : '';
+      const feedStatus = item.hazard_alert_status && item.hazard_alert_status.sources
+        ? item.hazard_alert_status.sources : {};
+      const feedStatusLabel = (source) => {
+        const status = source && source.status;
+        if (status === 'current') return tr('Current feed');
+        if (status === 'current_coverage_unknown') return tr('Current feed; coverage unknown');
+        if (status === 'stale') return tr('Stale source data');
+        if (status === 'partial') return tr('Partial source coverage');
+        if (status === 'partial_stale') return `${tr('Stale source data')} · ${tr('Partial source coverage')}`;
+        if (status === 'unavailable') return tr('Alert source unavailable');
+        return tr('Status unknown; no clear hazard conclusion');
+      };
+      const feedChecked = item.hazard_alert_status?.checked_at;
+      const alertFeedStatus = item.hazard_alerts_opt_in
+        ? `<small class="shortlist-alert-feed-status">${escapeHtml(tr('Alert feed status'))}: DPC ${escapeHtml(feedStatusLabel(feedStatus.dpc))} · FIRMS ${escapeHtml(feedStatusLabel(feedStatus.firms))}${feedChecked ? ` · ${escapeHtml(tr('Checked: {time}', { time: feedChecked }))}` : ''}</small>`
         : '';
       return `
         <article class="shortlist-item" role="listitem">
@@ -3623,6 +3763,8 @@
               <strong>${item.is_favorite ? '<span class="shortlist-favorite-mark" aria-hidden="true">★</span> ' : ''}${escapeHtml(shortlistTitle)}</strong>
               ${showReference ? `<small>${escapeHtml(reference)}</small>` : ''}
               ${hazard}
+              ${lastAlert}
+              ${alertFeedStatus}
             </div>
             <span class="shortlist-priority" role="img" title="${escapeHtml(priorityLabel)}" aria-label="${escapeHtml(priorityLabel)}"><strong>${escapeHtml(priorityDisplay)}</strong></span>
           </div>
@@ -3678,6 +3820,7 @@
           priority: priorityValue === '' ? null : Number(priorityValue),
           notes: form.elements.namedItem('notes').value.trim() || null,
           tags,
+          hazard_alerts_opt_in: form.elements.namedItem('hazard_alerts_opt_in').checked,
         };
         submit.disabled = true;
         const task = beginMapProgress('shortlist-update', 'Saving…');
@@ -8036,6 +8179,36 @@
     $('locateButton').addEventListener('click', locate);
     $('shareButton').addEventListener('click', copyLink);
     $('parcelSaveButton').addEventListener('click', saveParcel);
+    $('parcelHazardAlertsOptIn')?.addEventListener('change', updateSelectedParcelAlertOptIn);
+    $('parcelDocumentsButton')?.addEventListener('click', () => window.ParcelPanel?.focusSection('documents'));
+    const parcelMoreActions = $('parcelMoreActions');
+    parcelMoreActions?.querySelectorAll('[data-parcel-menu-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.dataset.parcelMenuAction;
+        parcelMoreActions.open = false;
+        if (action === 'save') $('parcelSaveButton')?.click();
+        else if (action === 'share') $('parcelShareButton')?.click();
+        else if (action === 'report') $('parcelReportLink')?.click();
+        else if (action === 'documents') window.ParcelPanel?.focusSection('documents');
+        else if (action === 'close') $('parcelCloseButton')?.click();
+        if (action !== 'close' && action !== 'documents') parcelMoreActions.querySelector('summary')?.focus();
+      });
+    });
+    parcelMoreActions?.querySelectorAll('[data-parcel-menu-document]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const type = button.dataset.parcelMenuDocument;
+        parcelMoreActions.open = false;
+        await window.ParcelPanel?.focusDocumentType(type);
+      });
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (parcelMoreActions?.open && !event.target.closest('#parcelMoreActions')) parcelMoreActions.open = false;
+    });
+    parcelMoreActions?.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      parcelMoreActions.open = false;
+      parcelMoreActions.querySelector('summary')?.focus();
+    });
     $('parcelFavoriteButton')?.addEventListener('click', toggleFavorite);
     $('parcelReportLink')?.addEventListener('click', downloadParcelReport);
     $('parcelAdjacentButton').addEventListener('click', findAdjacentParcels);
@@ -8196,7 +8369,6 @@
       if (state.map) state.map.fitBounds(ITALY_BOUNDS, { padding: 20 });
       else if (state.fallbackMap) state.fallbackMap.fitBounds([[36.3, 6.5], [47.2, 18.6]], { padding: [20, 20] });
     });
-    window.ParcelPanel?.mount({ content: $('directParcelContent'), nav: $('parcelSectionNav'), strip: $('parcelStatStrip'), tr });
     $('parcelCloseButton').addEventListener('click', () => { $('directParcelPanel').hidden = true; updateParcelZoomAffordance(); mapStatus(''); });
     const sheet = $('directParcelPanel');
     const sheetExpandButton = $('parcelSheetExpandButton');

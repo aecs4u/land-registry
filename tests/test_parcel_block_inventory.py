@@ -220,6 +220,48 @@ def test_solar_block_exposes_only_available_municipal_aggregates(monkeypatch):
     assert solar["updated_at"] == "2026-09-30"
 
 
+def test_census_distributions_require_complete_counts_and_urban_atlas_stays_gated(monkeypatch):
+    _stub_sources(monkeypatch)
+    census = {
+        "type": "Feature",
+        "properties": {
+            "source_release": "ISTAT_2021",
+            "p1": 100, "p83": 90,
+            "p86": 10, "p87": 20, "p88": 25, "p89": 25, "p90": 10,
+            "pf1": 40, "pf3": 10, "pf4": 10, "pf5": 8, "pf6": 6, "pf7": 4, "pf8": 2,
+        },
+        "geometry": None,
+    }
+    result = stats_service._build_parcel_enrichment(
+        REFERENCE,
+        municipality_override={"name": "Roma", "province": "Roma", "province_sigla": "RM"},
+        omi_override={"quotes": []},
+        income_override=None,
+        postgres_context_override={"census": census},
+    )
+
+    education = result["blocks"]["education_distribution"]
+    households = result["blocks"]["household_size_distribution"]
+    assert education["available"] is True
+    assert education["data"]["reference_year"] == 2021
+    assert sum(item["count"] for item in education["data"]["items"]) == 90
+    assert education["source"] == "ISTAT Permanent Census 2021 via aecs4u-stats PostgreSQL"
+    assert households["available"] is True
+    assert sum(item["count"] for item in households["data"]["items"]) == 40
+
+    atlas = result["blocks"]["urban_atlas"]
+    assert atlas["available"] is False
+    assert atlas["reference_year"] == 2021
+    assert atlas["reason"] == "source_not_provisioned"
+    assert atlas["source_url"].endswith("urban-atlas-2021")
+
+
+def test_census_distribution_does_not_normalise_non_reconciling_counts():
+    assert stats_service._census_education_distribution({
+        "p83": 100, "p86": 10, "p87": 20, "p88": 25, "p89": 30, "p90": 14,
+    }) is None
+
+
 def test_primary_panel_read_model_drops_legacy_duplicates_and_caps_report_preview():
     quotes = [{"zone": "B31", "price": index} for index in range(12)]
     payload = {

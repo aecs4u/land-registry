@@ -57,3 +57,8 @@ class SharedState(param.Parameterized):
             if self.province and "province" in df.columns:
                 df = df[df["province"] == self.province]
             return df.copy()
+
+
+# Keep the API and optional Panel dashboard on one state object without making
+# normal API imports load the Panel dashboard package.
+STATE = SharedState(base_df=pd.DataFrame())

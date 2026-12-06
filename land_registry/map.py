@@ -696,7 +696,7 @@ def set_current_gdf(gdf):
 def _sync_to_panel(gdf):
     """Push GeoDataFrame (without geometry) to Panel SharedState for Tabulator display."""
     try:
-        from land_registry.dashboard import STATE
+        from land_registry.shared_state import STATE
         if gdf is not None and not gdf.empty:
             df = gdf.drop(columns=["geometry"], errors="ignore")
             df = pd.DataFrame(df)

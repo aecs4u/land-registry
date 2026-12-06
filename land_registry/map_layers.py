@@ -321,11 +321,10 @@ MAP_LAYERS: tuple[MapLayerSpec, ...] = (
     # those reads small enough that a page of clipped geometries stays bounded.
     MapLayerSpec("cadastral-parcels", "Cadastral parcels", "spatial.cadastral_parcel", "geom", min_zoom=14, max_features=10000, size_column="area_sqm", geojson_max_area=0.04, geojson_page_max_area=0.0005, coverage="unknown", properties=("id", "canonical_reference", "national_cadastral_reference", "parcel", "sheet", "municipality_id", "area_sqm", "source_release", "has_visura", "is_auction_sale"), group="cadastral", color="#d97925", z_order=90, fill_opacity=0.04, line_width=0.8, tile_revision="regional-5"),
     MapLayerSpec("urban-sections", "Cadastral urban sections", "public.sezioni_urbane", "geom", id_column="OGC_FID", min_zoom=11, coverage="partial", coverage_note="Only municipalities that have urban sections (about 520, such as Rome, Genoa, Verona and Trieste); most of Italy has none", sparse=True, properties=("OGC_FID", "nationalcadastralzoningreference", "administrativeunit", "sezione_urbana"), group="cadastral", color="#7c3aed", z_order=95, fill_opacity=0.13, line_width=2.8, require_gist_index=False),
-    # DEPRECATED (2026-10-21): the Zornade-sourced zone polygons. Keep them serving tiles until a replacement
-    # source exists, but do not build new features on it. Tiles read the omi database's zornade.zone_omi
-    # directly (27k polygons, GiST-indexed); the old Stats-side copy and foreign-table chain are gone.
-    MapLayerSpec("market-zones", "OMI market zones", "zornade.zone_omi", "geom", id_column="OGC_FID",
-                 min_zoom=10, properties=("OGC_FID", "codcom", "codzona", "zona_descr", "comune_descrizione", "cod_tip_prev", "descr_tip_prev", "descr_tipologia_en", "stato_prev", "compr_min", "compr_max", "loc_min", "loc_max"), group="cadastral", color="#7b61a8", z_order=30, require_gist_index=False, tile_revision="3"),
+    # Geometry and its source display attributes are now served through the
+    # OMI v2 read-only export contract; geometry remains an unversioned snapshot.
+    MapLayerSpec("market-zones", "OMI market zones", "omi_v2_ref.v_zone_geometry", "geom", id_column="source_feature_id",
+                 min_zoom=10, properties=("source_feature_id", "cadastral_municipality_code", "zone_code", "zone_description", "municipality_name", "prevalent_type_code", "prevalent_type", "prevalent_type_english", "prevalent_state", "purchase_min_source", "purchase_max_source", "purchase_surface_code", "rental_min_source", "rental_max_source", "rental_surface_code"), group="cadastral", color="#7b61a8", z_order=30, require_gist_index=False, tile_revision="4"),
     MapLayerSpec("postal-zones", "Postal zones", "stats_export.cap_subcomunali", "geom", id_column="OGC_FID", min_zoom=10, properties=("OGC_FID", "cap", "comune_cap", "comune", "provincia", "regione", "fonte"), group="administrative-boundaries", color="#8a7a3d", z_order=40, require_gist_index=False, tile_revision="3"),
     MapLayerSpec("flood-hazard", "Flood hazard areas", "hazards.flood_hazard", "geom", id_column="scenario_code", min_zoom=8, max_features=3000, size_column="area_sqm", properties=("scenario_code", "scenario_label", "area_sqm"), group="risk", color="#2b7bb9", z_order=50, fill_opacity=0.2, require_gist_index=False, tile_revision="3"),
     MapLayerSpec("landslide-hazard", "Landslide hazard areas", "hazards.landslide_hazard", "geom", id_column="hazard_code", min_zoom=8, max_features=3000, size_column="area_sqm", properties=("hazard_code", "hazard_label", "area_sqm"), group="risk", color="#a0522d", z_order=51, fill_opacity=0.2, require_gist_index=False, tile_revision="3"),
@@ -471,6 +470,13 @@ _PROTECTION_LAYER_TYPES = {
     "landscape-constraints": "landscape",
     "heritage-protections": "cultural_heritage",
 }
+_HERITAGE_REVIEW_COLUMNS = frozenset({
+    "licence_reviewed", "geometry_type", "geometry_precision",
+    "spatial_relation", "distance_m", "distance_method",
+})
+_APPROVED_HERITAGE_SOURCES = (
+    "vincoli in rete", "carta del rischio", "catalogo generale dei beni culturali",
+)
 PROTECTION_LAYER_IDS = frozenset(_PROTECTION_LAYER_TYPES)
 _HAZARDS_SOURCE_RELATIONS = {
     "flood-hazard": "hazards.flood_hazard",
@@ -500,7 +506,7 @@ _DIRECT_LAYER_SOURCES: dict[str, tuple[str, str]] = {
     "urban-sections": ("sezioni_urbane", "public.sezioni_urbane"),
     "maritime-concessions": ("agenziademanio", "agenziademanio.v_concession_map_features"),
     "census-sections": ("census_sections", "census_sections.sections"),
-    "market-zones": ("omi", "zornade.zone_omi"),
+    "market-zones": ("omi", "omi_v2_ref.v_zone_geometry"),
     # Former Stats-owned tables, now owned by the land_registry database.
     "landscape-constraints": ("land_registry", "spatial.protection_area"),
     "heritage-protections": ("land_registry", "spatial.protection_area"),
@@ -1408,6 +1414,15 @@ class PostgresMapLayerSource:
             return _istat_boundary_relation()
         if layer.id in _PROTECTION_LAYER_TYPES:
             protection_type = _PROTECTION_LAYER_TYPES[layer.id]
+            if layer.id == "heritage-protections":
+                sources = ", ".join(f"'{source}'" for source in _APPROVED_HERITAGE_SOURCES)
+                return (
+                    f"(SELECT * FROM {resolved_relation} WHERE protection_type = '{protection_type}' "
+                    "AND licence_reviewed IS TRUE AND geometry_type IS NOT NULL "
+                    "AND geometry_precision IS NOT NULL "
+                    "AND spatial_relation IN ('contains', 'intersects', 'within_distance') "
+                    f"AND distance_method IS NOT NULL AND lower(trim(source)) IN ({sources}))"
+                )
             return f"(SELECT * FROM {resolved_relation} WHERE protection_type = '{protection_type}')"
         return resolved_relation
 
@@ -1443,11 +1458,27 @@ class PostgresMapLayerSource:
                             # A layer is offered only once rows of its own type are
                             # loaded; an empty type would otherwise render a blank layer.
                             for layer_id, protection_type in _PROTECTION_LAYER_TYPES.items():
-                                if await connection.fetchval(
-                                    "SELECT EXISTS (SELECT 1 FROM spatial.protection_area "
-                                    "WHERE protection_type = $1)",
-                                    protection_type,
-                                ):
+                                if layer_id == "heritage-protections":
+                                    if not _HERITAGE_REVIEW_COLUMNS.issubset(column_names):
+                                        continue
+                                    placeholders = ", ".join("$" + str(index + 2) for index in range(len(_APPROVED_HERITAGE_SOURCES)))
+                                    eligible = await connection.fetchval(
+                                        "SELECT EXISTS (SELECT 1 FROM spatial.protection_area "
+                                        "WHERE protection_type = $1 AND licence_reviewed IS TRUE "
+                                        "AND geometry_type IS NOT NULL AND geometry_precision IS NOT NULL "
+                                        "AND spatial_relation IN ('contains', 'intersects', 'within_distance') "
+                                        "AND distance_method IS NOT NULL "
+                                        f"AND lower(trim(source)) IN ({placeholders}))",
+                                        protection_type,
+                                        *_APPROVED_HERITAGE_SOURCES,
+                                    )
+                                else:
+                                    eligible = await connection.fetchval(
+                                        "SELECT EXISTS (SELECT 1 FROM spatial.protection_area "
+                                        "WHERE protection_type = $1)",
+                                        protection_type,
+                                    )
+                                if eligible:
                                     available.add(layer_id)
             except Exception as exc:
                 log.debug("Protection map-layer readiness check failed: %s", exc)
@@ -1664,18 +1695,58 @@ class PostgresMapLayerSource:
 
         geometry_json = json.dumps(parcel_geometry, separators=(",", ":"))
         async with source.connection() as connection:
-            if not await connection.fetchval(
-                "SELECT to_regclass('spatial.protection_area')::text"
-            ):
+            relation = await connection.fetchval("SELECT to_regclass('spatial.protection_area')::text")
+            if not relation:
                 return unavailable
+            columns = await connection.fetch(
+                """SELECT attname::text AS name FROM pg_attribute
+                   WHERE attrelid = to_regclass('spatial.protection_area')
+                     AND attnum > 0 AND NOT attisdropped"""
+            )
+            column_names = {row["name"] for row in columns}
+            heritage_review_ready = _HERITAGE_REVIEW_COLUMNS.issubset(column_names)
+            heritage_source_ready = False
+            if heritage_review_ready:
+                source_placeholders = ", ".join(
+                    "$" + str(index + 1) for index in range(len(_APPROVED_HERITAGE_SOURCES))
+                )
+                heritage_source_ready = bool(await connection.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM spatial.protection_area "
+                    "WHERE protection_type = 'cultural_heritage' AND licence_reviewed IS TRUE "
+                    "AND geometry_type IS NOT NULL AND geometry_precision IS NOT NULL "
+                    "AND spatial_relation IN ('contains', 'intersects', 'within_distance') "
+                    "AND distance_method IS NOT NULL "
+                    f"AND lower(trim(source)) IN ({source_placeholders}))",
+                    *_APPROVED_HERITAGE_SOURCES,
+                ))
+            heritage_columns = (
+                "a.licence_reviewed, a.geometry_type, a.geometry_precision, "
+                "a.spatial_relation, a.distance_m, a.distance_method"
+                if heritage_review_ready
+                else "NULL::boolean AS licence_reviewed, NULL::text AS geometry_type, "
+                     "NULL::text AS geometry_precision, NULL::text AS spatial_relation, "
+                     "NULL::double precision AS distance_m, NULL::text AS distance_method"
+            )
+            if heritage_review_ready:
+                approved_sources = ", ".join(f"'{source}'" for source in _APPROVED_HERITAGE_SOURCES)
+                heritage_filter = (
+                    "AND (a.protection_type <> 'cultural_heritage' OR "
+                    "(a.licence_reviewed IS TRUE AND a.geometry_type IS NOT NULL "
+                    "AND a.geometry_precision IS NOT NULL "
+                    "AND a.spatial_relation IN ('contains', 'intersects', 'within_distance') "
+                    "AND a.distance_method IS NOT NULL "
+                    f"AND lower(trim(a.source)) IN ({approved_sources})))"
+                )
+            else:
+                heritage_filter = "AND a.protection_type = 'landscape'"
             rows = await connection.fetch(
-                """
+                f"""
                 WITH parcel AS (
                     SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS geom
                 )
                 SELECT a.id, a.protection_type, a.category, a.source, a.source_id,
                        a.source_label, a.act_reference, a.source_url, a.is_binding,
-                       a.source_release, normalized.geometry_valid,
+                       a.source_release, {heritage_columns}, normalized.geometry_valid,
                        CASE WHEN NOT normalized.geometry_valid
                                   OR ST_Dimension(normalized.geom) = 0 THEN NULL
                             ELSE ST_Area(ST_Transform(ST_Intersection(normalized.geom, p.geom), 3035))
@@ -1688,6 +1759,7 @@ class PostgresMapLayerSource:
                            CASE WHEN ST_IsValid(a.geom) THEN a.geom ELSE ST_MakeValid(a.geom) END AS geom
                 ) AS normalized
                 WHERE a.protection_type IN ('landscape', 'cultural_heritage')
+                  {heritage_filter}
                   AND a.geom && p.geom
                   AND normalized.geom && p.geom
                   AND ST_Intersects(normalized.geom, p.geom)
@@ -1704,6 +1776,8 @@ class PostgresMapLayerSource:
             )
             if coverage_relation:
                 for protection_type in unknown_coverage:
+                    if protection_type == "cultural_heritage" and not heritage_source_ready:
+                        continue
                     covered = await connection.fetchval(
                         """
                         WITH parcel AS (
@@ -1721,17 +1795,28 @@ class PostgresMapLayerSource:
                         coverage[protection_type] = "covered"
 
         truncated = len(rows) > 100
-        constraints = [
-            {
+        constraints = []
+        for row in rows[:100]:
+            record = {
                 key: (float(row[key]) if key == "overlap_ratio" and row[key] is not None else row[key])
                 for key in (
                     "id", "protection_type", "category", "source", "source_id",
                     "source_label", "act_reference", "source_url", "is_binding",
-                    "source_release", "geometry_valid", "overlap_ratio",
+                    "source_release", "licence_reviewed", "geometry_type", "geometry_precision",
+                    "spatial_relation", "distance_m", "distance_method", "geometry_valid", "overlap_ratio",
                 )
             }
-            for row in rows[:100]
-        ]
+            if record["protection_type"] == "cultural_heritage" and not (
+                heritage_source_ready
+                and record["licence_reviewed"] is True
+                and str(record["source"] or "").strip().casefold() in _APPROVED_HERITAGE_SOURCES
+                and record["geometry_type"]
+                and record["geometry_precision"]
+                and record["spatial_relation"] in {"contains", "intersects", "within_distance"}
+                and record["distance_method"]
+            ):
+                continue
+            constraints.append(record)
         return {
             "status": "published",
             "constraints": constraints,

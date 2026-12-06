@@ -152,6 +152,11 @@ def _for_day(payload: dict, bulletin_day: date, fetched_at: datetime, target_day
         result["today_zones"] = None
         result["stale"] = True
     result.pop("tomorrow_zones", None)
+    try:
+        _validate_topology(result.get("today_zones"))
+        result["source_coverage"] = "complete"
+    except ValueError:
+        result["source_coverage"] = "unknown"
     return result
 
 

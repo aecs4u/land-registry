@@ -38,8 +38,10 @@ test('coverage items are grouped by availability while retaining every block row
   const result = section('coverage').render({ blocks }, makeCtx());
   assert.equal((result.body.match(/class="parcel-coverage-group"/g) || []).length, 2);
   assert.equal((result.body.match(/<dt>/g) || []).length, Panel.coverageBlocks.length);
-  assert.match(result.body, /class="parcel-coverage-group-count">11</);
-  assert.match(result.body, /class="parcel-coverage-group-count">10</);
+  const expectedAvailable = Math.ceil(Panel.coverageBlocks.length / 2);
+  const expectedUnavailable = Math.floor(Panel.coverageBlocks.length / 2);
+  assert.match(result.body, new RegExp(`class="parcel-coverage-group-count">${expectedAvailable}<`));
+  assert.match(result.body, new RegExp(`class="parcel-coverage-group-count">${expectedUnavailable}<`));
 });
 
 // ---- Core ------------------------------------------------------------------
@@ -379,6 +381,252 @@ test('omi renders zone states, a surface prompt for large parcels and the quote 
   assert.equal(section('omi').render({ quotes: [] }, makeCtx()).empty, true);
   assert.equal(section('omi').render({ quotes: [{ zona: 'A', prezzo_min: 5, prezzo_max: 1 }] }, makeCtx()).empty, true);
   assert.equal(section('omi').render(null, makeCtx()).empty, true);
+});
+
+test('SISTER valuation suggestions do not become a parcel total or stat before confirmation', () => {
+  const priceStats = [];
+  const quote = {
+    zona: 'B31', cod_tipologia: '20', tipologia: 'Residential apartments',
+    stato_conservazione: 'NORMALE', stato_prevalente: 'P', prezzo_min: 1000, prezzo_max: 2000,
+  };
+  const rendered = section('omi').render({
+    quotes: [quote], zone: { matched: true, zone: 'B31' },
+    sister: { available: true, valuation_units: [
+      { category: 'A/2', area: 80, subunit: '1' },
+      { category: 'A/3', area: null, subunit: '2' },
+    ] },
+  }, makeCtx({ setStat: (name, value) => { if (name === 'price') priceStats.push(value); } }));
+
+  // A suggested unit range can be reviewed, but neither an automatic sum nor
+  // the header price is a property estimate until each included unit is
+  // explicitly confirmed by the user.
+  assert.deepEqual(priceStats, []);
+  assert.doesNotMatch(rendered.body, /id="parcelOmiAutomaticSummary"[^>]*>\s*<span/);
+  assert.doesNotMatch(rendered.body, /OMI estimate for SISTER buildings[\s\S]{0,180}<strong>/);
+  assert.match(rendered.body, /data-omi-unit-confirm/);
+  assert.match(rendered.body, /A\/2/);
+  assert.match(rendered.body, /A\/3/);
+  assert.match(rendered.body, /confirm each unit|confirm this unit/i);
+});
+
+test('valuation exposes the requested surface and accessory inputs without an implicit net-to-gross factor', () => {
+  const rendered = section('omi').render({
+    quotes: [{ zona: 'B31', cod_tipologia: '20', tipologia: 'Residential apartments', prezzo_min: 1000, prezzo_max: 2000 }],
+    zone: { matched: true, zone: 'B31' },
+  }, makeCtx());
+
+  for (const label of ['surface basis', 'commercial surface', 'net surface', 'gross surface', 'balcony', 'terrace', 'garden', 'cellar', 'attic', 'floor', 'lift']) {
+    assert.ok(rendered.body.toLowerCase().includes(label), `missing valuation input ${label}`);
+  }
+  assert.doesNotMatch(rendered.body, /net\s*(?:surface|area)[^\n]{0,80}(?:×|\*)\s*1[.,]15/i);
+  assert.doesNotMatch(rendered.body, /declared price|asking price/i);
+});
+
+test('OMI history keeps rent ranges and draws a separate rent line', () => {
+  const quote = {
+    zona: 'B31', cod_tipologia: '20', tipologia: 'Residential apartments',
+    stato_conservazione: 'NORMALE', prezzo_min: 1000, prezzo_max: 2000,
+    locazione_min: 8, locazione_max: 12,
+  };
+  const history = Core.omiHistorySeries([
+    { anno: 2025, semestre: 1, stato_conservazione: 'NORMALE', prezzo_min: 900, prezzo_max: 1100, locazione_min: 7, locazione_max: 9 },
+    { anno: 2025, semestre: 2, stato_conservazione: 'NORMALE', prezzo_min: 1000, prezzo_max: 1200, locazione_min: 8, locazione_max: 10 },
+  ], quote);
+  assert.deepEqual(history.rentPoints, [
+    { label: '2025 S1', min: 7, max: 9, mid: 8 },
+    { label: '2025 S2', min: 8, max: 10, mid: 9 },
+  ]);
+  assert.match(Core.historyChartSvg(history, 'Sale and rent history'), /class="parcel-history-rent-line"/);
+});
+
+test('rooftop PV is a separate per-building screening section with its assumptions', () => {
+  const rooftop = Panel.sections.find((item) => item.tab === 'energy'
+    && item.id !== 'solar' && /roof|building/i.test(`${item.id} ${item.title}`));
+  assert.ok(rooftop, 'per-building rooftop PV section is registered separately from municipal solar');
+
+  const rendered = rooftop.render({
+    available: true,
+    source: 'OpenStreetMap building footprints',
+    dataset_version: 'osm-2026-12-01',
+    buildings: [{
+      available: true,
+      id: 'building-1', footprint_area_sqm: 120,
+      capacity_range_kwp: { min: 8, max: 12 },
+      annual_yield_range_kwh: { min: 9000, max: 15000 },
+      roof_orientation: { value: null, basis: 'assumed screening range' },
+      uncertainty: ['roof pitch and shading not observed'],
+    }],
+  }, makeCtx());
+
+  assert.match(rendered.body, /building-1|Building 1/i);
+  assert.match(rendered.body, /8[–-]12\s*kWp/);
+  assert.match(rendered.body, /assum|uncertainty|not observed/i);
+  assert.equal(rendered.meta.source, 'OpenStreetMap building footprints');
+  assert.equal(rendered.meta.dataset_version, 'osm-2026-12-01');
+});
+
+test('OSM footprint card separates residential and other building counts when classified', () => {
+  const rendered = section('building-footprints').render({
+    available: true,
+    source: 'OpenStreetMap',
+    data: {
+      building_count: 3, residential_building_count: 2,
+      other_building_count: 1, unclassified_building_count: 0,
+      footprint_area_sqm: 210, coverage_pct: 12.5,
+    },
+  }, makeCtx());
+
+  assert.match(rendered.body, /Residential buildings[\s\S]*2/);
+  assert.match(rendered.body, /Other buildings[\s\S]*1/);
+  assert.match(rendered.body, /unclassified|not classified/i);
+
+  const unclassified = section('building-footprints').render({
+    available: true, source: 'OpenStreetMap',
+    data: { building_count: 3, footprint_area_sqm: 210, coverage_pct: 12.5 },
+  }, makeCtx());
+  assert.match(unclassified.body, /unclassified|not classified/i);
+  assert.doesNotMatch(unclassified.body, /Residential buildings[\s\S]{0,40}>\s*0\s*</i);
+  assert.doesNotMatch(unclassified.body, /Other buildings[\s\S]{0,40}>\s*0\s*</i);
+});
+
+test('cultural-heritage records expose parcel relation, distance method and geometry precision', () => {
+  const rendered = section('protection-constraints').render({
+    status: 'published', source: 'MiC cultural-heritage register',
+    coverage: { landscape: 'covered', cultural_heritage: 'covered' },
+    constraints: [{
+      protection_type: 'cultural_heritage', source_label: 'Villa example',
+      category: 'building', source: 'MiC', source_url: 'https://example.test/record/1',
+      spatial_relation: 'within_distance', distance_m: 18,
+      distance_method: 'parcel boundary to source point',
+      geometry_type: 'Point', geometry_precision: 'address-geocoded', licence_reviewed: true, is_binding: false,
+    }],
+  }, makeCtx());
+
+  assert.match(rendered.body, /within_distance|within 18 m/i);
+  assert.match(rendered.body, /18\s*m/);
+  assert.match(rendered.body, /parcel boundary to source point/i);
+  assert.match(rendered.body, /Point/i);
+  assert.match(rendered.body, /address-geocoded/i);
+});
+
+test('cultural-heritage records stay hidden before source and licence review is complete', () => {
+  const rendered = section('protection-constraints').render({
+    status: 'licence_pending', source: 'discovery-only scrape',
+    coverage: { cultural_heritage: 'unknown' },
+    constraints: [{
+      protection_type: 'cultural_heritage', source_label: 'Unreviewed villa record',
+      source: 'discovery-only scrape', source_url: 'https://example.test/unreviewed',
+      geometry_type: 'Point', geometry_precision: 'address-geocoded',
+    }],
+  }, makeCtx());
+
+  assert.doesNotMatch(rendered.body, /Unreviewed villa record|discovery-only scrape/);
+  assert.match(rendered.body, /unavailable|coverage.*unknown|not confirmed/i);
+});
+
+test('land-cover card shows Urban Atlas scope and does not turn uncovered areas into zero', () => {
+  const rendered = section('land-cover').render({
+    available: true,
+    source: 'Copernicus Land Monitoring Service',
+    dataset_version: 'Urban Atlas 2021',
+    data: {
+      class_code: '11210', class_name_en: 'Discontinuous dense urban fabric',
+      class_share_of_parcel_pct: 72, coverage_pct: 100,
+      urban_atlas: {
+        status: 'outside_coverage', reference_year: 2021,
+        scope: 'functional urban areas only',
+      },
+    },
+  }, makeCtx());
+
+  assert.match(rendered.body, /Urban Atlas 2021/i);
+  assert.match(rendered.body, /functional urban areas only/i);
+  assert.match(rendered.body, /outside.*coverage|unavailable/i);
+  assert.doesNotMatch(rendered.body, /Urban Atlas[^<]{0,80}>\s*0(?:[,.]0)?%/i);
+});
+
+test('census panel renders complete education and household-size distributions when supplied', () => {
+  const rendered = section('census').render({
+    type: 'Feature',
+    properties: {
+      sez21_id: '820530002831', p1: 100, area_sqm: 100000, pf1: 40, a8: 45, e3: 20,
+      education_distribution: [
+        { label: 'No qualification', count: 10, share: 0.1 },
+        { label: 'Primary', count: 20, share: 0.2 },
+        { label: 'Secondary', count: 40, share: 0.4 },
+        { label: 'Tertiary', count: 30, share: 0.3 },
+      ],
+      household_size_distribution: [
+        { label: '1 person', count: 10, share: 0.25 },
+        { label: '2 people', count: 15, share: 0.375 },
+        { label: '3 people', count: 10, share: 0.25 },
+        { label: '4 or more people', count: 5, share: 0.125 },
+      ],
+    },
+  }, makeCtx({ block: (name) => name === 'population' ? { spatial_resolution: 'census section' } : null }));
+
+  for (const label of ['No qualification', 'Primary', 'Secondary', 'Tertiary', '1 person', '4 or more people']) {
+    assert.ok(rendered.body.includes(label), `missing distribution row ${label}`);
+  }
+  assert.equal(rendered.meta.spatial_resolution, 'census section');
+  assert.match(rendered.body, /census section|section/i);
+});
+
+test('census distributions require complete official section totals', () => {
+  const complete = {
+    p83: 100, p86: 10, p87: 20, p88: 25, p89: 30, p90: 15,
+    pf1: 40, pf3: 10, pf4: 10, pf5: 8, pf6: 6, pf7: 4, pf8: 2,
+  };
+  assert.equal(Core.censusEducationDistribution(complete).length, 5);
+  assert.equal(Core.censusHouseholdSizeDistribution(complete).length, 6);
+  assert.equal(Core.censusEducationDistribution({ ...complete, p90: 14 }), null);
+  assert.equal(Core.censusHouseholdSizeDistribution({ ...complete, pf8: null }), null);
+});
+
+test('income median is tied to bracket evidence and reports bounds when the tail is open', () => {
+  const base = {
+    year: 2022, taxpayers: 1000, mean_taxable_income_eur: 22000,
+    income_distribution: [
+      { bracket: '0_10k', pct: 40 }, { bracket: '10_15k', pct: 35 },
+      { bracket: '15_26k', pct: 25 },
+    ],
+    estimated_median_income: {
+      status: 'bounded', lower_eur: 10000, upper_eur: 15000,
+      method: 'grouped-bracket interpolation', reference_year: 2022,
+    },
+  };
+  const bounded = section('income').render(base, makeCtx());
+  assert.match(bounded.body, /estimated median income/i);
+  assert.match(bounded.body, /10[. ]000[\s\S]*15[. ]000/);
+  assert.match(bounded.body, /grouped-bracket interpolation/i);
+  assert.match(bounded.body, /2022/);
+
+  const openTail = section('income').render({
+    ...base,
+    income_distribution: [{ bracket: '0_10k', pct: 50 }, { bracket: 'over_120k', pct: 50 }],
+    estimated_median_income: { status: 'not_identifiable', reason: 'open-ended bracket', reference_year: 2022 },
+  }, makeCtx());
+  assert.match(openTail.body, /not available|not identifiable/i);
+  assert.doesNotMatch(openTail.body, /20[. ]500/);
+});
+
+test('coverage inventory includes the planned Urban Atlas and census distributions', () => {
+  const labels = new Set(Panel.coverageBlocks.map(([, label]) => label.toLowerCase()));
+  assert.ok([...labels].some((label) => label.includes('urban atlas')));
+  assert.ok([...labels].some((label) => label.includes('education distribution')));
+  assert.ok([...labels].some((label) => label.includes('household-size distribution')));
+});
+
+test('every parcel navigation tab has an explanatory description for its tooltip', () => {
+  for (const tab of Panel.tabs) {
+    assert.ok(typeof tab.description === 'string' && tab.description.trim(), `missing description for ${tab.id}`);
+  }
+});
+
+test('F6 formatting cases use locale separators and never duplicate a positive sign', () => {
+  assert.equal(Core.formatNumber(157233.81, 0), '157.234');
+  assert.equal(Core.formatRatio(0.081), '8,1%');
+  assert.doesNotMatch(`${Core.formatRatio(0.081)}`, /^\+\+/);
 });
 
 test('omi load throws with the HTTP status so the UI can explain it', async () => {

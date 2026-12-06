@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from pydantic import ValidationError
 
-from land_registry.models import SavedParcelCreateRequest, SavedParcelUpdateRequest
+from land_registry.models import SavedParcelCreateRequest, SavedParcelResponse, SavedParcelUpdateRequest
 from land_registry.parcel_identity import build_source_key, parcel_identity_id, parcel_version_id
 from land_registry.routers import api as api_router
 from land_registry.sqlite_db import SQLiteDatabase
@@ -286,12 +286,89 @@ def test_dpc_bulletin_hazard_intersects_saved_parcel_geometry(monkeypatch):
         },
     }
     monkeypatch.setattr(api_router.stats_service, "get_criticality_bulletin", lambda: bulletin)
+    # Keep this geometry contract independent of the historical fixture's age.
+    monkeypatch.setattr(api_router, "_alert_timestamp_is_fresh", lambda *_args, **_kwargs: True)
 
     hazard = api_router._active_bulletin_hazard({"type": "Point", "coordinates": [12.5, 41.5]})
 
     assert hazard["type"] == "dpc_criticality"
     assert hazard["zone"] == "Zona test"
     assert hazard["issue_time"] == "Bollettino 2026-09-13 12:00"
+
+
+@pytest.mark.asyncio
+async def test_saved_parcel_firms_match_uses_parcel_distance_and_reports_nearest_observation(monkeypatch):
+    from shapely.geometry import Polygon
+
+    monkeypatch.setenv("LAND_REGISTRY_FIRMS_ALERT_RADIUS_KM", "25")
+    monkeypatch.setattr(api_router.stats_service, "get_criticality_bulletin", lambda: None)
+    class IdentityMetricTransformer:
+        @staticmethod
+        def transform(lng, lat):
+            return float(lng), float(lat)
+
+    parcel_metric = Polygon([(-50, -50), (50, -50), (50, 50), (-50, 50), (-50, -50)])
+    monkeypatch.setattr(
+        api_router,
+        "_project_geometry_to_local_meters",
+        lambda _geometry: (parcel_metric, IdentityMetricTransformer(), 0.0, 0.0),
+    )
+    monkeypatch.setattr(
+        api_router.stats_service,
+        "get_active_fires",
+        lambda radius_km, lat, lng: {
+            "source": "NASA FIRMS VIIRS",
+            "source_url": "https://firms.modaps.eosdis.nasa.gov/map/",
+            "detections": [
+                {"latitude": 100, "longitude": 0, "acq_date": "2026-12-05", "acq_time": "0812"},
+                {"latitude": 200, "longitude": 0, "acq_date": "2026-12-05", "acq_time": "0818"},
+                {"latitude": 26000, "longitude": 0, "acq_date": "2026-12-05", "acq_time": "0830"},
+            ],
+        },
+    )
+    async def run_inline(function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(api_router.asyncio, "to_thread", run_inline)
+    monkeypatch.setattr(api_router, "_alert_timestamp_is_fresh", lambda *_args, **_kwargs: True)
+    geometry = {"type": "Polygon", "coordinates": []}
+
+    hazard = await api_router._saved_parcel_active_hazard({"geometry": geometry})
+
+    assert hazard["type"] == "firms_fire"
+    assert hazard["count"] == 2
+    assert hazard["match_method"] == "parcel_geometry_distance"
+    assert hazard["distance_km"] < hazard["radius_km"] == 25.0
+    assert hazard["observed_at"]
+    assert hazard["source_record_url"] == "https://firms.modaps.eosdis.nasa.gov/map/"
+
+    matched_events = await api_router._saved_parcel_active_hazards(
+        {"geometry": geometry}, include_all_fires=True
+    )
+    fire_events = [item for item in matched_events if item["type"] == "firms_fire"]
+    assert len(fire_events) == 2
+    assert fire_events[0]["source_event_id"] != fire_events[1]["source_event_id"]
+
+    monkeypatch.setenv("LAND_REGISTRY_FIRMS_ALERT_RADIUS_KM", "1")
+    monkeypatch.setattr(
+        api_router.stats_service,
+        "get_active_fires",
+        lambda *_args: {
+            "source": "NASA FIRMS VIIRS",
+            "detections": [{"latitude": 5000, "longitude": 0, "acq_date": "2026-12-05", "acq_time": "0812"}],
+        },
+    )
+    assert await api_router._saved_parcel_active_hazard({"geometry": geometry}) is None
+
+
+def test_alert_timestamp_freshness_accepts_current_and_rejects_stale_observations():
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    assert api_router._alert_timestamp_is_fresh(now.isoformat(), max_age_hours=48) is True
+    assert api_router._alert_timestamp_is_fresh(
+        (now - timedelta(days=4)).isoformat(), max_age_hours=48
+    ) is False
 
 
 def test_saved_parcel_favorite_flag_defaults_off_and_round_trips(db):
@@ -345,6 +422,7 @@ def test_saved_parcel_favorite_column_is_added_to_existing_databases(tmp_path):
     rows = migrated.get_saved_parcels("user-a")
     assert [row["label"] for row in rows] == ["Legacy"]
     assert rows[0]["is_favorite"] == 0
+    assert rows[0]["hazard_alerts_opt_in"] == 0
 
 
 def test_saved_parcel_favorite_contract():
@@ -357,3 +435,40 @@ def test_saved_parcel_favorite_contract():
 
     summary = api_router._saved_parcel_summary([{"status": "new", "is_favorite": True}, {"status": "new"}])
     assert summary["favorites_total"] == 1
+
+
+def test_hazard_alert_preference_is_per_parcel_and_defaults_to_opt_out(db):
+    create_field = SavedParcelCreateRequest.model_fields.get("hazard_alerts_opt_in")
+    update_field = SavedParcelUpdateRequest.model_fields.get("hazard_alerts_opt_in")
+    response_field = SavedParcelResponse.model_fields.get("hazard_alerts_opt_in")
+
+    assert create_field is not None, "saved parcels need an explicit fire/criticality alert preference"
+    assert update_field is not None, "users must be able to change the preference after saving"
+    assert response_field is not None, "the UI must read back the saved preference"
+    assert create_field.default is False
+    assert response_field.default is False
+
+    parcel = {
+        "source": "catasto",
+        "source_key": "CATASTO|REF=RM-ALERT-PREFERENCE",
+        "national_reference": "RM-ALERT-PREFERENCE",
+        "parcel_identity_id": "4e89dd62-3b73-47d1-84e3-7ac243dcb8a4",
+        "parcel_version_id": None,
+        "dataset_version": None,
+        "label": "Alert preference parcel",
+    }
+    plain = {
+        **parcel,
+        "source_key": "CATASTO|REF=RM-ALERT-PREFERENCE-DEFAULT",
+        "national_reference": "RM-ALERT-PREFERENCE-DEFAULT",
+        "parcel_identity_id": "5f89dd62-3b73-47d1-84e3-7ac243dcb8a4",
+        "label": "Default opt-out parcel",
+    }
+    plain_id = db.save_parcel("user-a", plain)
+    assert bool(db.get_saved_parcel(plain_id, "user-a")["hazard_alerts_opt_in"]) is False
+
+    saved_id = db.save_parcel("user-a", {**parcel, "hazard_alerts_opt_in": True})
+    assert bool(db.get_saved_parcel(saved_id, "user-a")["hazard_alerts_opt_in"]) is True
+    assert db.get_saved_parcel(saved_id, "user-b") is None
+    assert db.update_saved_parcel(saved_id, "user-a", hazard_alerts_opt_in=False) is True
+    assert bool(db.get_saved_parcel(saved_id, "user-a")["hazard_alerts_opt_in"]) is False

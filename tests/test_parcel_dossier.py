@@ -104,6 +104,50 @@ def test_locator_svg_returns_none_without_geometry_and_charts_without_data():
     assert svg.band_line_chart_svg([{"label": "x", "min": 1, "max": 2}], 300) is None  # one point is not a series
 
 
+def test_dossier_suppresses_unreviewed_heritage_and_keeps_relation_provenance():
+    inputs = _inputs(protection_constraints={
+        "status": "published",
+        "coverage": {"landscape": "covered", "cultural_heritage": "covered"},
+        "constraints": [
+            {
+                "protection_type": "cultural_heritage", "source": "discovery-only scrape",
+                "source_label": "Unreviewed record", "licence_reviewed": False,
+            },
+            {
+                "protection_type": "cultural_heritage", "source": "Vincoli in Rete",
+                "source_label": "Reviewed record", "licence_reviewed": True,
+                "spatial_relation": "within_distance", "distance_m": 18,
+                "distance_method": "parcel boundary to source point",
+                "geometry_type": "Point", "geometry_precision": "address-geocoded",
+            },
+        ],
+    })
+
+    variables, _ = _build(inputs)
+    risks = next(item for item in variables["sections"] if item["id"] == "risks")
+    rendered = repr(risks["blocks"])
+
+    assert "Reviewed record" in rendered
+    assert "18" in rendered and "within_distance" in rendered
+    assert "parcel boundary to source point" in rendered
+    assert "address-geocoded" in rendered
+    assert "Unreviewed record" not in rendered
+
+
+def test_registered_document_types_select_only_sections_the_dossier_builds():
+    from land_registry.documents.registry import DOCUMENT_TYPES
+
+    variables, _ = _build(_inputs(
+        building_rooftop={"available": False},
+        solar_scenario={"available": False},
+    ))
+    section_ids = {section["id"] for section in variables["sections"]}
+
+    # Unavailable types name blocks that wait for a reviewed source.
+    for spec in (item for item in DOCUMENT_TYPES if item.available):
+        assert set(spec.sections) <= section_ids, spec.id
+
+
 def test_clip_ring_and_perimeter_helpers():
     clipped = svg.clip_ring([(-5, -5), (5, -5), (5, 5), (-5, 5)], 0, 0, 2, 2)
     xs = [x for x, _ in clipped]
@@ -302,6 +346,11 @@ async def test_gather_inputs_starts_independent_sources_before_municipality_fini
     from land_registry import stats_service
     from land_registry import map_layers
 
+    async def inline_to_thread(function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", inline_to_thread)
+
     municipality_finished = asyncio.Event()
     income_started = asyncio.Event()
     quality_started = asyncio.Event()
@@ -389,8 +438,15 @@ async def test_gather_inputs_starts_independent_sources_before_municipality_fini
 
 @pytest.mark.asyncio
 async def test_gather_inputs_fetches_solar_for_the_resolved_istat_municipality(monkeypatch):
+    import asyncio
+
     from land_registry import stats_service
     from land_registry import map_layers
+
+    async def inline_to_thread(function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", inline_to_thread)
 
     class MapSource:
         async def read_protection_constraints(self, _geometry):

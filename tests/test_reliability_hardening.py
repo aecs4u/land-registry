@@ -284,6 +284,8 @@ def _limited_app(monkeypatch):
 
 
 def test_search_is_rate_limited_per_client_and_tiles_are_not(monkeypatch):
+    # Independent of a local .env that switches limiting off.
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "1")
     call = _limited_app(monkeypatch)
 
     async def scenario():

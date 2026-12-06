@@ -734,3 +734,20 @@ def test_openfreemap_vector_basemaps_are_selectable_and_allowed():
     assert "layer.id === 'building-3d' && !config.buildings3d" in MAP_SCRIPT
     # MapLibre fetches styles, tiles and sprites, so the host needs connect-src.
     assert '"https://tiles.openfreemap.org"' in MAIN
+
+
+def test_map_templates_load_the_shared_detail_sheet_styles():
+    # Without this stylesheet the stat strip stacks and squeezes the panel.
+    for name in ("map_v2.html", "theme_overrides/map_v2.html"):
+        template = (ROOT / "land_registry/templates" / name).read_text(encoding="utf-8")
+        assert "/css/components/map_detail_sheet.css" in template, name
+
+
+def test_served_map_template_hands_the_parcel_panel_to_the_on_demand_loader():
+    # The theme override is the page actually served. A script tag there would
+    # define ParcelPanel early and skip the only call that mounts it.
+    for name in ("map_v2.html", "theme_overrides/map_v2.html"):
+        template = (ROOT / "land_registry/templates" / name).read_text(encoding="utf-8")
+        assert "data-parcel-panel-core-src=" in template, name
+        assert "data-parcel-panel-script-src=" in template, name
+        assert not re.search(r"<script[^>]+parcel-panel(-core)?\.js", template), name

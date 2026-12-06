@@ -45,7 +45,12 @@ def _quote(zone, low, high):
 
 
 HISTORY = [
-    {"anno": 2019 + i // 2, "semestre": i % 2 + 1, "prezzo_min": 6500 + i * 120, "prezzo_max": 8600 + i * 150, "stato_conservazione": "NORMALE"}
+    {
+        "anno": 2019 + i // 2, "semestre": i % 2 + 1,
+        "prezzo_min": 6500 + i * 120, "prezzo_max": 8600 + i * 150,
+        "locazione_min": 7 + i * 0.2, "locazione_max": 9 + i * 0.25,
+        "stato_conservazione": "NORMALE",
+    }
     for i in range(14)
 ]
 MUNICIPALITY = {"name": "Roma", "province": "Roma", "province_sigla": "RM", "region": "Lazio", "istat_code": "058091", "cadastral_code": "H501"}
@@ -538,6 +543,7 @@ def test_section_cards_can_be_collapsed_and_reopened(server, browser):
         coverage = page.locator("#parcel-section-coverage")
         coverage.wait_for(state="visible")
         page.wait_for_function("document.querySelector('#parcel-section-coverage').dataset.state === 'ready'")
+        _open_section(page, "coverage")
         groups = coverage.locator("details.parcel-coverage-group")
         assert groups.count() == 2
         assert "Available" in groups.nth(0).inner_text()
@@ -563,7 +569,7 @@ def test_section_cards_can_be_collapsed_and_reopened(server, browser):
         page.close()
 
 
-def test_omi_estimator_reacts_to_selection_and_surface(server, browser):
+def test_omi_estimate_requires_confirmation_and_clears_when_inputs_change(server, browser):
     page, _ = _open_parcel(browser, server, {"width": 1440, "height": 900})
     try:
         assert "B31" in page.inner_text("#parcel-section-omi .parcel-callout")
@@ -574,11 +580,22 @@ def test_omi_estimator_reacts_to_selection_and_surface(server, browser):
         page.fill("#parcelOmiArea", "80")
         assert page.locator("#parcelOmiEstimate strong").count() == 0
         page.select_option("#parcelOmiQuote", index=1)
+        assert page.locator("#parcelOmiEstimate strong").count() == 0
+        assert page.locator('#parcelStatStrip [data-stat="price"] [data-stat-text]').inner_text() == "—"
+        page.select_option("#parcelOmiSurfaceBasis", "net")
+        page.locator("#parcelOmiConfirmEstimate").click()
         page.wait_for_selector("#parcelOmiEstimate strong")
         assert page.locator('#parcelStatStrip [data-stat="price"] [data-stat-text]').inner_text() != "—"
         assert "592" in page.inner_text("#parcelOmiEstimate")  # 80 m2 x 7,400 EUR/m2 = 592,000
+        assert re.search(r"18[,.]720", page.inner_text("#parcelOmiEstimate"))  # 80 m² x €19.50/month x 12
+        assert re.search(r"24[,.]768", page.inner_text("#parcelOmiEstimate"))  # 80 m² x €25.80/month x 12
+        assert "annual rent" in page.inner_text("#parcelOmiEstimate").lower()
+        assert "gross yield" in page.inner_text("#parcelOmiEstimate").lower()
+        assert "before costs and taxes" in page.inner_text("#parcelOmiEstimate").lower()
         page.wait_for_selector("#parcelOmiHistory svg.parcel-history-chart", timeout=10000)
+        assert re.search(r"rent", page.inner_text("#parcelOmiHistory"), re.IGNORECASE)
         page.select_option("#parcelOmiQuote", index=2)
+        assert page.locator('#parcelStatStrip [data-stat="price"] [data-stat-text]').inner_text() == "—"
         page.fill("#parcelOmiArea", "")
         assert "surface" in page.inner_text("#parcelOmiEstimate").lower()
     finally:
@@ -792,7 +809,21 @@ def test_public_road_parcel_has_neutral_municipal_context_and_no_purchase_action
 
 
 def test_census_section_shows_age_pyramid_when_schema_fields_are_available(server, browser):
-    properties = {"sez21_id": "S1", "p1": 100, "p2": 48, "p3": 52, "area_sqm": 1_000_000}
+    properties = {
+        "sez21_id": "S1", "p1": 100, "p2": 48, "p3": 52, "area_sqm": 1_000_000,
+        "education_distribution": [
+            {"label": "No qualification", "count": 10, "share": 0.1},
+            {"label": "Primary", "count": 20, "share": 0.2},
+            {"label": "Secondary", "count": 40, "share": 0.4},
+            {"label": "Tertiary", "count": 30, "share": 0.3},
+        ],
+        "household_size_distribution": [
+            {"label": "1 person", "count": 10, "share": 0.25},
+            {"label": "2 people", "count": 15, "share": 0.375},
+            {"label": "3 people", "count": 10, "share": 0.25},
+            {"label": "4 or more people", "count": 5, "share": 0.125},
+        ],
+    }
     for key in range(14, 30):
         properties[f"p{key}"] = 2
     for key in range(30, 46):
@@ -816,11 +847,18 @@ def test_census_section_shows_age_pyramid_when_schema_fields_are_available(serve
         assert chart.get_by_text("Male residents", exact=True).count() == 1
         assert chart.get_by_text("not residents of this parcel").count() == 1
         assert chart.is_visible()
+        distributions = page.locator("#parcel-section-census .parcel-census-distribution")
+        assert distributions.count() == 2
+        for index in range(distributions.count()):
+            distributions.nth(index).locator("summary").click()
+        assert "Secondary" in page.inner_text("#parcel-section-census")
+        assert "4 or more people" in page.inner_text("#parcel-section-census")
+        assert "census section" in page.inner_text("#parcel-section-census").lower()
     finally:
         page.close()
 
 
-def test_energy_tab_shows_only_municipal_solar_aggregates(server, browser):
+def test_energy_tab_separates_municipal_solar_and_building_rooftop_screening(server, browser):
     read_model = {
         "national_reference": REFERENCE,
         "blocks": {
@@ -841,6 +879,25 @@ def test_energy_tab_shows_only_municipal_solar_aggregates(server, browser):
                 "spatial_resolution": "municipality",
                 "match_method": "municipality",
             },
+            "rooftop_solar": {
+                "available": True,
+                "data": {
+                    "buildings": [{
+                        "building_id": "building-1",
+                        "available": True,
+                        "footprint_area_sqm": 120,
+                        "capacity_range_kwp": {"min": 8, "max": 12},
+                        "annual_yield_range_kwh": {"min": 9000, "max": 15000},
+                        "orientation_basis": "screening assumption",
+                        "uncertainty": ["roof pitch and shading not observed"],
+                    }],
+                },
+                "source": "OpenStreetMap building footprints",
+                "dataset_version": "osm-2026-12-01",
+                "updated_at": "2026-12-01",
+                "spatial_resolution": "building",
+                "match_method": "building footprint within parcel",
+            },
         },
     }
     page, _ = _open_parcel(
@@ -852,6 +909,7 @@ def test_energy_tab_shows_only_municipal_solar_aggregates(server, browser):
     try:
         page.click('#parcelSectionNav button[data-tab="energy"]')
         page.wait_for_selector('#parcel-section-solar[data-state="ready"]', timeout=15000)
+        page.wait_for_selector('#parcel-section-rooftop-solar[data-state="ready"]', timeout=15000)
         page.wait_for_function(
             "document.querySelector('#parcelSectionNav button[data-tab=\\\"energy\\\"]').getAttribute('aria-current') === 'true'",
             timeout=10000,
@@ -864,6 +922,60 @@ def test_energy_tab_shows_only_municipal_solar_aggregates(server, browser):
         assert "not estimates for this parcel, building, or roof" in page.inner_text("#parcel-section-solar")
         assert "solar-fixture-2026" in page.inner_text("#parcel-section-solar")
         assert "2026-09-30" in page.inner_text("#parcel-section-solar")
+        page.locator("#parcel-section-rooftop-solar > summary").click()
+        rooftop = page.inner_text("#parcel-section-rooftop-solar")
+        assert "building-1" in rooftop
+        assert re.search(r"8[–-]12\s*kWp", rooftop)
+        assert "screening assumption" in rooftop
+        assert "not observed" in rooftop
+        assert "osm-2026-12-01" in rooftop
+    finally:
+        page.close()
+
+
+def test_rooftop_pvgis_unavailability_keeps_municipal_solar_available(server, browser):
+    read_model = {
+        "national_reference": REFERENCE,
+        "blocks": {
+            "solar": {
+                "available": True,
+                "data": {
+                    "pv_n_buildings": 12,
+                    "pv_pvout_pessimistic_kwh_year_total": 9000,
+                    "pv_pvout_modern_kwh_year_total": 12000,
+                    "pv_high_viability_pct": 10,
+                    "pv_medium_viability_pct": 20,
+                    "pv_low_viability_pct": 30,
+                    "pv_not_eligible_pct": 40,
+                },
+                "source": "aecs4u-stats serving.municipality_profile",
+                "dataset_version": "solar-fixture-2026",
+                "spatial_resolution": "municipality",
+            },
+            "rooftop_solar": {
+                "available": False,
+                "reason": "upstream_timeout",
+                "source": "PVGIS",
+            },
+        },
+    }
+    page, _ = _open_parcel(
+        browser,
+        server,
+        {"width": 390, "height": 844},
+        route_overrides=[("/parcel/details/", 200, read_model)],
+    )
+    try:
+        page.click('#parcelSectionNav button[data-tab="energy"]')
+        page.wait_for_selector('#parcel-section-solar[data-state="ready"]', timeout=15000)
+        page.wait_for_selector('#parcel-section-rooftop-solar[data-state="empty"]', state="attached", timeout=15000)
+        page.locator("#parcel-section-solar > summary").click()
+        assert "solar-fixture-2026" in page.inner_text("#parcel-section-solar")
+        assert "municipality" in page.inner_text("#parcel-section-solar").lower()
+        # An unavailable card may be folded into the unavailable group.
+        rooftop = page.locator("#parcel-section-rooftop-solar").text_content().lower()
+        assert "unavailable" in rooftop
+        assert not re.search(r"\b0(?:[,.]0)?\s*kWp\b", rooftop)
     finally:
         page.close()
 
@@ -895,12 +1007,38 @@ def test_pdf_export_downloads_the_server_built_dossier(server, browser):
 def test_tab_buttons_scroll_to_their_section_and_follow_the_scroll(server, browser):
     page, _ = _open_parcel(browser, server, {"width": 1440, "height": 900})
     try:
+        for button in page.locator("#parcelSectionNav button[data-tab]").all():
+            description = (button.get_attribute("title") or "").strip()
+            assert description, f"tab {button.get_attribute('data-tab')} needs a descriptive tooltip"
+            assert description != button.inner_text().strip()
+        for key in ("area", "price", "hazard"):
+            cell = page.locator(f'#parcelStatStrip [data-stat="{key}"]')
+            label = cell.locator(".parcel-stat-label")
+            description = (label.get_attribute("title") or "").strip()
+            assert description, f"{key} stat needs a calculation or scope explanation"
+            assert description.lower() != label.inner_text().strip().lower()
         assert page.get_attribute('#parcelSectionNav button[data-tab="value"]', "aria-current") == "true"
         page.click('#parcelSectionNav button[data-tab="context"]')
         page.wait_for_function(
             "document.querySelector('#parcelSectionNav button[data-tab=\"context\"]').getAttribute('aria-current') === 'true'"
         )
         assert page.get_attribute('#parcelSectionNav button[data-tab="value"]', "aria-current") is None
+    finally:
+        page.close()
+
+
+def test_show_all_sections_expands_the_continuous_panel_for_print(server, browser):
+    page, _ = _open_parcel(browser, server, {"width": 1440, "height": 900})
+    try:
+        page.locator("#parcelShowAllSections").click()
+        page.wait_for_function("""() => {
+          const sections = [...document.querySelectorAll('#directParcelContent .parcel-section')];
+          return sections.length > 0 && sections.every(section => section.open && !section.hidden);
+        }""")
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+        page.emulate_media(media="print")
+        assert page.locator("#directParcelContent .parcel-section").count() > 0
+        assert page.locator("#directParcelContent .parcel-section").first.is_visible()
     finally:
         page.close()
 
@@ -929,8 +1067,12 @@ def test_mobile_sheet_keeps_actions_in_one_row(server, browser):
         initial_height = box["height"]
         page.locator("#parcelSheetExpandButton").click()
         page.wait_for_function("document.getElementById('directParcelPanel').classList.contains('is-expanded')")
-        expanded_height = page.locator("#directParcelPanel").bounding_box()["height"]
-        assert expanded_height > initial_height
+        # The height is animated, so wait for it to grow rather than reading it at once.
+        page.wait_for_function(
+            "height => document.getElementById('directParcelPanel').getBoundingClientRect().height > height + 1",
+            arg=initial_height,
+            timeout=5000,
+        )
         assert page.locator(".parcel-section-header").first.bounding_box()["height"] >= 44
     finally:
         page.close()
@@ -987,5 +1129,22 @@ def test_audit_viewports_keep_the_sheet_and_search_controls_in_bounds(server, br
                 center: center && { lng: center.lng, lat: center.lat }, zoom: map?.getZoom(), hidden: sheet?.hidden };
             }""")
             assert placement["mapRect"]["left"] + placement["point"]["x"] < placement["rect"]["left"] - 10, placement
+    finally:
+        page.close()
+
+
+def test_sheet_footer_is_fully_visible_at_desktop_size(server, browser):
+    page, _ = _open_parcel(browser, server, {"width": 1440, "height": 900})
+    try:
+        sheet = page.locator("#directParcelPanel").bounding_box()
+        for selector in ("#parcelShowAllSections", "#parcelPrintSections", "#parcelClearButton"):
+            box = page.locator(selector).bounding_box()
+            assert box["y"] + box["height"] <= sheet["y"] + sheet["height"] + 1, (selector, box, sheet)
+        # Stat help bubbles stay small, so the scrolling area keeps room (it was 140px).
+        assert page.locator("#directParcelContent").bounding_box()["height"] >= 170
+        bubble = page.locator(".parcel-stat-help > summary").first.bounding_box()
+        assert bubble["height"] <= 20, bubble
+        tools = page.evaluate("[...document.querySelectorAll('.parcel-sheet-tools button')].map(e => Math.round(e.getBoundingClientRect().top))")
+        assert len(set(tools)) == 1, tools
     finally:
         page.close()

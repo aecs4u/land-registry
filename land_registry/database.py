@@ -296,8 +296,9 @@ class AsyncDatabaseConnection:
             INSERT INTO saved_parcels (
                 user_id, source, source_key, national_reference,
                 parcel_identity_id, parcel_version_id, dataset_version,
-                label, notes, status, priority, tags, is_favorite, geometry
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CAST($12 AS jsonb), $13, CAST($14 AS jsonb))
+                label, notes, status, priority, tags, is_favorite, geometry,
+                hazard_alerts_opt_in
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CAST($12 AS jsonb), $13, CAST($14 AS jsonb), $15)
             RETURNING id
             """,
             user_id,
@@ -314,13 +315,14 @@ class AsyncDatabaseConnection:
             json.dumps(parcel.get("tags") or []),
             bool(parcel.get("is_favorite")),
             json.dumps(parcel["geometry"]) if parcel.get("geometry") is not None else None,
+            bool(parcel.get("hazard_alerts_opt_in")),
         )
         return int(row["id"])
 
     async def update_saved_parcel(self, parcel_id: int, user_id: str, **fields: Any) -> bool:
         """Update allowed saved-parcel fields while enforcing ownership."""
         allowed = {
-            "parcel_version_id", "dataset_version", "label", "notes", "status", "priority", "tags", "is_favorite",
+            "parcel_version_id", "dataset_version", "label", "notes", "status", "priority", "tags", "is_favorite", "hazard_alerts_opt_in",
         }
         updates = [
             (name, value)
@@ -339,9 +341,14 @@ class AsyncDatabaseConnection:
                 value = json.dumps(value)
             elif name == "is_favorite":
                 value = bool(value)
+            elif name == "hazard_alerts_opt_in":
+                value = bool(value)
             params.append(value)
             cast = "::jsonb" if name == "tags" else ""
             assignments.append(f"{name} = ${len(params)}{cast}")
+
+        if fields.get("hazard_alerts_opt_in") is False:
+            assignments.append("hazard_alert_status = '{}'::jsonb")
 
         id_position = len(params) + 1
         user_position = id_position + 1
@@ -359,12 +366,32 @@ class AsyncDatabaseConnection:
 
     async def delete_saved_parcel(self, parcel_id: int, user_id: str) -> bool:
         """Delete one saved parcel only when it belongs to the user."""
-        row = await self.fetchrow(
-            "DELETE FROM saved_parcels WHERE id = $1 AND user_id = $2 RETURNING id",
-            parcel_id,
-            user_id,
-        )
-        return row is not None
+        async with self.get_connection() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    "SELECT id FROM saved_parcels WHERE id = $1 AND user_id = $2 FOR UPDATE",
+                    parcel_id,
+                    user_id,
+                )
+                if row is None:
+                    return False
+                events = await conn.fetch(
+                    "SELECT notification_id FROM parcel_hazard_alert_events WHERE saved_parcel_id = $1",
+                    parcel_id,
+                )
+                for event in events:
+                    if event.get("notification_id") is not None:
+                        await conn.execute("DELETE FROM notifications WHERE id = $1", event["notification_id"])
+                await conn.execute(
+                    "DELETE FROM parcel_hazard_alert_events WHERE saved_parcel_id = $1",
+                    parcel_id,
+                )
+                await conn.execute(
+                    "DELETE FROM saved_parcels WHERE id = $1 AND user_id = $2",
+                    parcel_id,
+                    user_id,
+                )
+                return True
 
     async def close(self, *, timeout: float = 5.0) -> None:
         """Close the pool, terminating connections if graceful shutdown times out."""
@@ -455,6 +482,8 @@ async def init_database():
             priority INTEGER,
             tags JSONB DEFAULT '[]',
             is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
+            hazard_alerts_opt_in BOOLEAN NOT NULL DEFAULT FALSE,
+            hazard_alert_status JSONB NOT NULL DEFAULT '{}'::jsonb,
             geometry JSONB,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -486,6 +515,234 @@ async def init_database():
 
     await async_db.execute("""
         ALTER TABLE saved_parcels ADD COLUMN IF NOT EXISTS is_favorite BOOLEAN NOT NULL DEFAULT FALSE
+    """)
+
+    await async_db.execute("""
+        ALTER TABLE saved_parcels ADD COLUMN IF NOT EXISTS hazard_alerts_opt_in BOOLEAN NOT NULL DEFAULT FALSE
+    """)
+
+    await async_db.execute("""
+        ALTER TABLE saved_parcels ADD COLUMN IF NOT EXISTS hazard_alert_status JSONB NOT NULL DEFAULT '{}'::jsonb
+    """)
+
+    # App-owned extensions around the canonical document, notification and
+    # source schemas. The canonical tables themselves are provisioned by
+    # aecs4u-domain migrations and are never recreated here.
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS parcel_document_archives (
+            id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            owner_user_id VARCHAR(255) NOT NULL,
+            parcel_reference VARCHAR(512) NOT NULL,
+            document_type VARCHAR(80) NOT NULL,
+            title VARCHAR(255) NOT NULL,
+            canonical_document_id UUID REFERENCES canonical_documents(id) ON DELETE SET NULL,
+            inputs JSONB NOT NULL DEFAULT '{}'::jsonb,
+            snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+            dataset_versions JSONB NOT NULL DEFAULT '{}'::jsonb,
+            calculation_versions JSONB NOT NULL DEFAULT '{}'::jsonb,
+            source_dates JSONB NOT NULL DEFAULT '{}'::jsonb,
+            report_id VARCHAR(80) NOT NULL UNIQUE,
+            renderer_version VARCHAR(80) NOT NULL,
+            template_version VARCHAR(80) NOT NULL,
+            content_sha256 VARCHAR(64),
+            storage_key TEXT,
+            size_bytes BIGINT,
+            status VARCHAR(20) NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'ready', 'failed')),
+            delete_requested BOOLEAN NOT NULL DEFAULT FALSE,
+            idempotency_key VARCHAR(128),
+            expires_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '30 days'),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_parcel_document_owner_idempotency UNIQUE (owner_user_id, idempotency_key)
+        )
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_document_archives
+        ADD COLUMN IF NOT EXISTS delete_requested BOOLEAN NOT NULL DEFAULT FALSE
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_document_archives
+        ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ
+    """)
+    await async_db.execute("""
+        UPDATE parcel_document_archives
+        SET expires_at = created_at + INTERVAL '30 days'
+        WHERE expires_at IS NULL
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_document_archives
+        ALTER COLUMN expires_at SET NOT NULL
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_document_archives
+        ADD COLUMN IF NOT EXISTS source_dates JSONB NOT NULL DEFAULT '{}'::jsonb
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_document_archives
+        ADD COLUMN IF NOT EXISTS calculation_versions JSONB NOT NULL DEFAULT '{}'::jsonb
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_parcel_document_owner_created
+        ON parcel_document_archives (owner_user_id, created_at DESC, id DESC)
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_parcel_document_owner_parcel
+        ON parcel_document_archives (owner_user_id, parcel_reference, created_at DESC)
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_parcel_document_expiry
+        ON parcel_document_archives (expires_at, id)
+    """)
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS parcel_hazard_alert_events (
+            id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            owner_user_id VARCHAR(255) NOT NULL,
+            saved_parcel_id BIGINT NOT NULL,
+            parcel_reference VARCHAR(512) NOT NULL,
+            source VARCHAR(32) NOT NULL,
+            source_event_id VARCHAR(512) NOT NULL,
+            severity VARCHAR(32) NOT NULL,
+            observed_at TIMESTAMPTZ,
+            notification_id BIGINT,
+            payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+            status VARCHAR(20) NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'resolved')),
+            last_seen_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            resolved_at TIMESTAMPTZ,
+            resolution_source VARCHAR(20),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_parcel_hazard_event
+                UNIQUE (saved_parcel_id, source, source_event_id, severity)
+        )
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_hazard_alert_events
+        ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active'
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_hazard_alert_events
+        ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_hazard_alert_events
+        ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ
+    """)
+    await async_db.execute("""
+        ALTER TABLE parcel_hazard_alert_events
+        ADD COLUMN IF NOT EXISTS resolution_source VARCHAR(20)
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_parcel_hazard_owner_created
+        ON parcel_hazard_alert_events (owner_user_id, created_at DESC, id DESC)
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_parcel_hazard_parcel_created
+        ON parcel_hazard_alert_events (saved_parcel_id, created_at DESC)
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_parcel_hazard_resolved_expiry
+        ON parcel_hazard_alert_events (resolved_at, id)
+        WHERE status = 'resolved'
+    """)
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS parcel_alert_job_state (
+            job_name VARCHAR(80) PRIMARY KEY,
+            last_saved_parcel_id BIGINT NOT NULL DEFAULT 0,
+            run_started_at TIMESTAMPTZ,
+            run_completed_at TIMESTAMPTZ,
+            last_status VARCHAR(20) NOT NULL DEFAULT 'never',
+            last_result JSONB NOT NULL DEFAULT '{}'::jsonb,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS pvgis_rooftop_cache (
+            cache_key VARCHAR(64) PRIMARY KEY,
+            latitude NUMERIC(9, 5) NOT NULL,
+            longitude NUMERIC(9, 5) NOT NULL,
+            tilt_degrees NUMERIC(5, 2) NOT NULL,
+            azimuth_degrees NUMERIC(6, 2) NOT NULL,
+            model_version VARCHAR(80) NOT NULL,
+            parameters JSONB NOT NULL,
+            payload JSONB NOT NULL,
+            fetched_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMPTZ NOT NULL
+        )
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_pvgis_rooftop_cache_expiry
+        ON pvgis_rooftop_cache (expires_at)
+    """)
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS pvgis_api_request_budget (
+            budget_key BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (budget_key),
+            token_balance NUMERIC NOT NULL DEFAULT 5
+                CHECK (token_balance >= 0 AND token_balance <= 5),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    await async_db.execute("""
+        INSERT INTO pvgis_api_request_budget (budget_key, token_balance)
+        VALUES (TRUE, 5)
+        ON CONFLICT (budget_key) DO NOTHING
+    """)
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS pvgis_api_request_slots (
+            slot_id SMALLINT PRIMARY KEY CHECK (slot_id BETWEEN 0 AND 5),
+            lease_owner UUID,
+            lease_until TIMESTAMPTZ,
+            CHECK ((lease_owner IS NULL) = (lease_until IS NULL))
+        )
+    """)
+    await async_db.execute("""
+        INSERT INTO pvgis_api_request_slots (slot_id)
+        SELECT slot_id::smallint FROM generate_series(0, 5) AS series(slot_id)
+        ON CONFLICT (slot_id) DO NOTHING
+    """)
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS worldpop_parcel_population_cache (
+            cache_key VARCHAR(64) PRIMARY KEY,
+            geometry_sha256 VARCHAR(64) NOT NULL,
+            dataset_version VARCHAR(160) NOT NULL,
+            data_year INTEGER NOT NULL,
+            payload JSONB NOT NULL,
+            fetched_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMPTZ NOT NULL
+        )
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_worldpop_parcel_population_expiry
+        ON worldpop_parcel_population_cache (expires_at)
+    """)
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS worldpop_api_request_windows (
+            period VARCHAR(10) NOT NULL CHECK (period IN ('minute', 'day')),
+            window_start TIMESTAMPTZ NOT NULL,
+            request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+            PRIMARY KEY (period, window_start)
+        )
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_worldpop_api_request_windows_start
+        ON worldpop_api_request_windows (window_start)
+    """)
+    await async_db.execute("""
+        CREATE TABLE IF NOT EXISTS worldpop_api_request_slots (
+            slot_id SMALLINT PRIMARY KEY CHECK (slot_id BETWEEN 0 AND 2),
+            lease_owner UUID,
+            lease_until TIMESTAMPTZ,
+            CHECK ((lease_owner IS NULL) = (lease_until IS NULL))
+        )
+    """)
+    await async_db.execute("""
+        INSERT INTO worldpop_api_request_slots (slot_id)
+        VALUES (0), (1), (2)
+        ON CONFLICT (slot_id) DO NOTHING
+    """)
+    await async_db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_worldpop_api_request_slots_lease
+        ON worldpop_api_request_slots (lease_until)
     """)
 
     await async_db.execute("""

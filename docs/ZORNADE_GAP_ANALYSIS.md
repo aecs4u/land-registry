@@ -121,6 +121,10 @@ the review host with the installed `aecs4u-stats` (`0.2.1`, `main` at
 - **2026-10-17:** the Zornade data reference (research note of 2026-09-03) and
   its improvement backlog are merged as Appendices B and C, each annotated with
   what land-registry implements today.
+- **2026-12-04:** a new comparison of the parcel pop-up, covering Zornade's
+  document catalogue, valuation form and per-building PV, with a feature plan,
+  is in
+  [ZORNADE_PARCEL_POPUP_GAP_ANALYSIS_2026-12.md](ZORNADE_PARCEL_POPUP_GAP_ANALYSIS_2026-12.md).
 
 ---
 

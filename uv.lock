@@ -92,8 +92,8 @@ dependencies = [
 
 [[package]]
 name = "aecs4u-stats"
-version = "0.2.1"
-source = { git = "https://github.com/aecs4u/aecs4u-stats.git?branch=main#b71a743d87f44615fc259a4d9e3734399508fd64" }
+version = "0.3.1"
+source = { git = "https://github.com/aecs4u/aecs4u-stats.git?branch=main#6441074017cc00fb839196a9ed6550380d51bdb9" }
 dependencies = [
     { name = "aecs4u-domain" },
     { name = "duckdb" },
@@ -124,8 +124,8 @@ dependencies = [
 
 [[package]]
 name = "aecs4u-theme"
-version = "1.6.0"
-source = { git = "https://github.com/aecs4u/aecs4u-theme.git?branch=main#e98595977b1ac0c3199e584bbc62a0cf9be0bda5" }
+version = "1.6.2"
+source = { git = "https://github.com/aecs4u/aecs4u-theme.git?branch=main#a10675c067f0fb5adaf46481dceeda48f4fd0e73" }
 dependencies = [
     { name = "aecs4u-i18n" },
     { name = "fastapi" },

@@ -1,4 +1,3 @@
-from bokeh.embed import server_document
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -24,13 +23,10 @@ from types import SimpleNamespace
 from urllib.parse import quote, urlencode, urlsplit
 import duckdb
 import pandas as pd
-import panel as pn
 from typing import Optional
-from tornado.ioloop import IOLoop
 
 from land_registry.cadastral_utils import load_cadastral_structure, get_cadastral_stats
 from land_registry import stats_service
-from land_registry.dashboard import TEMPLATE
 from land_registry.file_availability_db import file_availability_db
 from land_registry.i18n import LocaleMiddleware, detect_locale, make_gettext, contextvar_gettext, translation_map
 from land_registry.map import get_current_gdf, map_generator
@@ -43,6 +39,8 @@ from land_registry.routers.api_keys import router as api_keys_router
 from land_registry.routers.auth_pages import router as auth_pages_router
 from land_registry.routers.enrichment import enrichment_router
 from land_registry.routers.parcel_dossier import parcel_dossier_router
+from land_registry.routers.documents import router as documents_router
+from land_registry.routers.notifications import router as notifications_router
 from land_registry.cadastral_purchases import is_purchase_admin
 from land_registry.routers.cadastral_purchases import router as cadastral_purchases_router
 from land_registry.routers.api import account_workspace_snapshot, load_account_preferences
@@ -53,6 +51,7 @@ from land_registry.service_health import ServiceHealthMiddleware, service_health
 from land_registry.consumer import install_land_registry_consumer
 from land_registry.source_catalog import PARCEL_API_FIELD_CATALOG, SOURCE_CATALOG
 from land_registry.models import UserPreferences
+from land_registry.parcel_feature_gates import PARCEL_ALERTS_ENABLED
 from land_registry.s3_storage import get_s3_storage
 from land_registry.config import (
     app_settings,
@@ -182,7 +181,7 @@ PANEL_MAPPING_TABLE_URL = get_panel_url(panel_settings.panel_mapping_table_route
 # Panel server management
 _panel_server = None  # Will hold the Bokeh Server instance
 _panel_thread: Optional[threading.Thread] = None
-_panel_ioloop: Optional[IOLoop] = None
+_panel_ioloop = None
 _panel_probe_cache: tuple[float, bool] = (0.0, False)
 
 
@@ -239,6 +238,13 @@ async def _panel_embed_available() -> bool:
 _panel_already_running = False  # Track if we're reusing an existing server
 
 
+def _panel_server_document(url: str):
+    """Build a legacy Panel embed only when its debug-only route is requested."""
+    from bokeh.embed import server_document
+
+    return server_document(url)
+
+
 def _is_port_in_use(host: str, port: int) -> bool:
     """Check if a port is already in use."""
     import socket
@@ -261,6 +267,10 @@ def _run_panel_server_blocking():
     """
     global _panel_server, _panel_ioloop
     try:
+        import panel as pn
+        from tornado.ioloop import IOLoop
+        from land_registry.dashboard import TEMPLATE
+
         logger.info(f"Starting Panel server on {PANEL_HOST}:{PANEL_PORT}")
 
         websocket_origins = _panel_websocket_origins()
@@ -405,7 +415,7 @@ async def lifespan(app: FastAPI):
             logger.warning(f"Local (non-Clerk) sign-in will be unavailable: {e}")
 
     # Check if Panel server is already running (e.g., from a previous hot-reload)
-    if _is_port_in_use(PANEL_HOST, PANEL_PORT):
+    if app_settings.debug and _is_port_in_use(PANEL_HOST, PANEL_PORT):
         logger.info(f"Panel port {PANEL_PORT} already in use - checking if it's accessible...")
         # Try a health check to see if it's our Panel server
         panel_ready = await _health_check_panel()
@@ -428,7 +438,7 @@ async def lifespan(app: FastAPI):
         _panel_already_running = False
 
     # Start Panel server only if not already running
-    if not _panel_already_running:
+    if app_settings.debug and not _panel_already_running:
         _panel_thread = threading.Thread(
             target=_run_panel_server_blocking,
             name="PanelServer",
@@ -482,7 +492,10 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Could not schedule PVP sales warm-up (non-fatal): {e}")
 
-    logger.info(f"Application startup complete - Panel server ready at {PANEL_DASHBOARD_URL}")
+    if app_settings.debug:
+        logger.info(f"Application startup complete - Panel server ready at {PANEL_DASHBOARD_URL}")
+    else:
+        logger.info("Application startup complete - Panel server disabled outside debug mode")
 
     yield
 
@@ -1067,6 +1080,8 @@ setup_billing(
 app.include_router(enrichment_router, prefix="/api/v1/enrichment", tags=["enrichment"])
 # The Typst dossier is declared before the deprecated ReportLab routes would match, and shares their prefix.
 app.include_router(parcel_dossier_router, prefix="/api/v1/enrichment", tags=["enrichment"])
+app.include_router(documents_router, prefix="/api/v1", tags=["documents"])
+app.include_router(notifications_router, prefix="/api/v1", tags=["notifications"])
 
 root_folder = os.path.dirname(__file__)
 
@@ -1080,21 +1095,16 @@ if not os.path.exists(static_dir):
 if not os.path.exists(templates_dir):
     logger.warning(f"Templates directory not found at {templates_dir}")
 
-# Panel/Bokeh's embedded HTML (map_table, adjacency_table, mapping_table,
-# and the map's Attribute Table) references its extension bundles — the
-# Tabulator widget's JS/CSS, es-module-shims, etc. — via relative URLs like
-# /static/extensions/panel/bundled/..., resolved against this app's origin
-# rather than the Panel server's. Those files are real, already-installed
-# assets in the panel package itself; mount them at the same path Panel
-# expects, *before* the general /static mount below (Starlette matches
-# mounts in registration order, and /static would otherwise shadow this
-# more specific one). Without this, those requests 404 into a JSON error
-# response, which the browser then refuses to run/apply as script/CSS.
-_panel_dist_dir = os.path.join(os.path.dirname(pn.__file__), "dist")
-if os.path.exists(_panel_dist_dir):
-    app.mount("/static/extensions/panel", StaticFiles(directory=_panel_dist_dir), name="panel-extensions")
-else:
-    logger.warning(f"Panel dist directory not found at {_panel_dist_dir} - embedded Panel tables may be missing styling/widgets")
+# Legacy Panel/Bokeh table embeds are debug-only. Mount their package assets
+# only in that mode so normal app imports do not load Panel or Bokeh.
+if app_settings.debug:
+    import panel as pn
+
+    _panel_dist_dir = os.path.join(os.path.dirname(pn.__file__), "dist")
+    if os.path.exists(_panel_dist_dir):
+        app.mount("/static/extensions/panel", StaticFiles(directory=_panel_dist_dir), name="panel-extensions")
+    else:
+        logger.warning(f"Panel dist directory not found at {_panel_dist_dir} - embedded Panel tables may be missing styling/widgets")
 
 # Serve static files (HTML, CSS, JS) with absolute path
 if os.path.exists(static_dir):
@@ -1744,6 +1754,7 @@ async def serve_direct_map(request: Request, user=Depends(get_current_user_optio
         "carto_api_key": map_generator.controls_manager.settings.carto_api_key,
         "clerk_publishable_key": get_auth_config().clerk_publishable_key,
         "signed_in": user is not None,
+        "parcel_alerts_enabled": PARCEL_ALERTS_ENABLED,
         "login_redirect_url": "/map",
         # The sales service remains the source of truth for sale records. The
         # same-origin proxy keeps the direct map usable when both services run
@@ -2270,6 +2281,167 @@ for _page_key in PAGE_KEYS:
     )
 
 
+@app.get("/notifications", response_class=HTMLResponse, dependencies=[Depends(_require_private_template)])
+async def notifications_page(request: Request, user=Depends(get_current_user_optional)):
+    """Show notifications belonging to the signed-in user."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    from land_registry.routers.notifications import _db, _row
+
+    try:
+        db = _db()
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        db = None
+    rows = [] if db is None else await db.fetch(
+        """SELECT notification.id, notification.title, notification.message,
+                  notification.priority, notification.is_read,
+                  notification.action_url, notification.action_label,
+                  notification.extra_data, notification.created_at,
+                  event.status AS alert_status, event.resolved_at
+           FROM notifications AS notification
+           LEFT JOIN parcel_hazard_alert_events AS event
+             ON event.notification_id = notification.id
+           WHERE notification.user_id = $1 AND notification.is_archived = FALSE
+             AND NOT EXISTS (
+                 SELECT 1 FROM parcel_hazard_alert_events AS alert
+                 WHERE alert.notification_id = notification.id
+                   AND alert.status = 'resolved'
+                   AND alert.resolved_at <= CURRENT_TIMESTAMP - INTERVAL '90 days'
+             )
+           ORDER BY notification.created_at DESC, notification.id DESC LIMIT 100""",
+        str(user.id),
+    )
+    locale = detect_locale(request)
+    english = locale.startswith("en")
+    title = "Notifications" if english else "Notifiche"
+    if db is None:
+        # An unreadable store must not look like an empty inbox.
+        empty = (
+            "Notifications are not available on this server."
+            if english else "Le notifiche non sono disponibili su questo server."
+        )
+    else:
+        empty = "No notifications yet." if english else "Non ci sono ancora notifiche."
+    mark_read = "Mark as read" if english else "Segna come letta"
+    resolve_label = "Resolve alert" if english else "Risolvi avviso"
+    resolved_label = "Resolved" if english else "Risolto"
+    cards = []
+    for raw in rows:
+        item = _row(raw)
+        extra = item.get("extra_data") or {}
+        extra = extra if isinstance(extra, dict) else {}
+        parcel = html_lib.escape(str(extra.get("parcel_reference") or ""))
+        source = html_lib.escape(str(extra.get("source") or ""))
+        target = item.get("action_url")
+        internal_target = str(target or "")
+        action = (
+            f'<a href="{html_lib.escape(internal_target, quote=True)}">{html_lib.escape(str(item.get("action_label") or ("Open" if english else "Apri")))}</a>'
+            if internal_target.startswith("/") and not internal_target.startswith("//") else ""
+        )
+        source_url = extra.get("source_record_url")
+        try:
+            source_parts = urlsplit(str(source_url or ""))
+            valid_source_url = source_parts.scheme == "https" and bool(source_parts.hostname) and not source_parts.username
+        except ValueError:
+            valid_source_url = False
+        source_action = (
+            f'<a href="{html_lib.escape(str(source_url), quote=True)}" target="_blank" rel="noopener noreferrer">'
+            f'{"Source record" if english else "Scheda della fonte"}</a>'
+            if valid_source_url else ""
+        )
+        read_status = "" if item.get("is_read") else f'<button type="button" data-read-id="{int(item["id"])}">{mark_read}</button>'
+        is_parcel_alert = extra.get("kind") == "parcel_hazard_alert"
+        alert_status = item.get("alert_status")
+        resolve_action = (
+            f'<button type="button" data-resolve-id="{int(item["id"])}">{resolve_label}</button>'
+            if is_parcel_alert and alert_status == "active"
+            else f'<span class="notification-resolved">{resolved_label}</span>'
+            if is_parcel_alert and alert_status == "resolved" else ""
+        )
+        created = html_lib.escape(str(item.get("created_at") or ""))
+        cards.append(
+            f'<article class="notification-card" data-notification-id="{int(item["id"])}" data-read="{str(bool(item.get("is_read"))).lower()}">'
+            f'<h2>{html_lib.escape(str(item.get("title") or ""))}</h2>'
+            f'<p>{html_lib.escape(str(item.get("message") or ""))}</p>'
+            f'<small>{created}{f" · {parcel}" if parcel else ""}{f" · {source}" if source else ""}</small>'
+            f'<p>{action} {source_action} <span class="notification-read-status">{read_status} {resolve_action}</span></p></article>'
+        )
+    body = "".join(cards) or f'<p class="empty">{empty}</p>'
+    nonce = html_lib.escape(str(getattr(request.state, "csp_nonce", "")), quote=True)
+    script = (
+        '<script nonce="' + nonce + '">document.addEventListener("click",async(event)=>{'
+        'const resolve=event.target.closest("[data-resolve-id]");if(resolve){resolve.disabled=true;'
+        'try{const response=await fetch("/api/v1/notifications/"+encodeURIComponent(resolve.dataset.resolveId)+"/resolve",'
+        '{method:"PATCH",headers:{Accept:"application/json"}});if(!response.ok)throw new Error();'
+        'const card=resolve.closest(".notification-card");if(card)card.dataset.resolved="true";'
+        'const readButton=card&&card.querySelector("[data-read-id]");if(readButton)readButton.remove();'
+        'resolve.replaceWith(document.createTextNode("' + resolved_label + '"));'
+        '}catch(_error){resolve.disabled=false;resolve.textContent="' + ("Could not resolve alert" if english else "Impossibile risolvere l'avviso") + '";}return;}'
+        'const button=event.target.closest("[data-read-id]");if(!button)return;'
+        'button.disabled=true;try{const response=await fetch("/api/v1/notifications/"+encodeURIComponent(button.dataset.readId)+"/read",'
+        '{method:"PATCH",headers:{Accept:"application/json"}});if(!response.ok)throw new Error();'
+        'const card=button.closest(".notification-card");if(card)card.dataset.read="true";button.remove();'
+        '}catch(_error){button.disabled=false;button.textContent="' + ("Could not mark as read" if english else "Impossibile segnare come letta") + '";}'
+        '});</script>'
+    )
+    return HTMLResponse(
+        "<!doctype html><html lang=\"" + locale + "\"><head><meta charset=\"utf-8\">"
+        + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        + f"<title>{title} · Land Registry</title>"
+        + "<style>body{font:16px/1.6 system-ui;margin:0;background:#f7f8fa;color:#1d2733}main{max-width:760px;margin:32px auto;padding:16px}article{background:white;border:1px solid #dde2e8;border-radius:10px;padding:12px 18px;margin:12px 0}article[data-read=false]{border-left:4px solid #1a5490}small{color:#5a6877}a,button{color:#1a5490}button{cursor:pointer}</style>"
+        + "</head><body><main><p><a href=\"/map\">← Land Registry</a></p>"
+        + f"<h1>{title}</h1>{body}</main>{script}</body></html>"
+    )
+
+
+@app.get("/documents/{type}", response_class=HTMLResponse)
+async def document_type_landing_page(type: str, request: Request):
+    """Explain one generated parcel document and the inputs it needs."""
+    from land_registry.documents.registry import get_document_type
+
+    spec = get_document_type(type)
+    if spec is None:
+        raise HTTPException(status_code=404, detail="Unknown parcel document type")
+    locale = detect_locale(request)
+    payload = spec.as_dict(locale)
+    title = html_lib.escape(str(payload["title"]))
+    purpose = html_lib.escape(str(payload["purpose"]))
+    limits = html_lib.escape(str(payload["limits"]))
+    availability_reason = html_lib.escape(str(payload.get("availability_reason") or ""))
+    audience = html_lib.escape(str(payload["audience"]))
+    page_range = html_lib.escape(str(payload["page_range"]))
+    availability_label = make_gettext(locale)("Not available yet")
+    required = payload["required_inputs"]
+    labels = {
+        "it": ("Documento particella", "Dati richiesti", "Apri la mappa", "Limiti d'uso", "Destinatari", "Lunghezza indicativa", "PDF di esempio", "Anteprima non disponibile: non è presente una particella di esempio verificata e riproducibile.", "Anteprima non disponibile finché questo tipo di documento resta bloccato."),
+        "en": ("Parcel document", "Required inputs", "Open the map", "Limits", "Intended audience", "Indicative length", "Sample PDF", "Preview unavailable: no verified, reproducible sample parcel is registered.", "Preview unavailable while this document type is gated."),
+    }["en" if locale.startswith("en") else "it"]
+    availability_notice = (
+        f"<p role=\"status\"><strong>{html_lib.escape(availability_label)}:</strong> {availability_reason}</p>"
+        if payload.get("available") is False and availability_reason else ""
+    )
+    inputs_html = "".join(f"<li>{html_lib.escape(str(item))}</li>" for item in required)
+    html = (
+        "<!doctype html><html lang=\"" + locale + "\"><head><meta charset=\"utf-8\">"
+        + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        + f"<title>{title} · Land Registry</title>"
+        + "<style>body{font:16px/1.6 system-ui;margin:0;background:#f7f8fa;color:#1d2733}"
+        + "main{max-width:760px;margin:48px auto;padding:24px;background:white;border:1px solid #dde2e8;border-radius:12px}"
+        + "a{color:#1a5490}</style></head><body><main>"
+        + f"<p>{html_lib.escape(labels[0])}</p><h1>{title}</h1><p>{purpose}</p>"
+        + availability_notice
+        + f"<p><strong>{html_lib.escape(labels[4])}:</strong> {audience}</p>"
+        + f"<p><strong>{html_lib.escape(labels[5])}:</strong> {page_range}</p>"
+        + f"<h2>{html_lib.escape(labels[3])}</h2><p>{limits}</p>"
+        + (f"<h2>{html_lib.escape(labels[1])}</h2><ul>{inputs_html}</ul>" if required else "")
+        + f"<h2>{html_lib.escape(labels[6])}</h2><p>{html_lib.escape(labels[8] if payload.get('available') is False else labels[7])}</p>"
+        + f"<p><a href=\"/map\">{html_lib.escape(labels[2])}</a></p></main></body></html>"
+    )
+    return HTMLResponse(html)
+
+
 @app.get("/data-sources", response_class=HTMLResponse)
 async def data_sources_page(request: Request):
     """Publish provider attribution plus parcel-API field methodology and freshness."""
@@ -2278,6 +2450,7 @@ async def data_sources_page(request: Request):
     gettext = make_gettext(locale)
     basis_labels = {
         "official_terms_reviewed": gettext("Official provider terms reviewed"),
+        "official_api_documentation_reviewed": gettext("Official API documentation and licence reviewed"),
         "official_methodology_reviewed": gettext("Official provider methodology reviewed"),
         "official_general_policy_reviewed": gettext("Official general data policy reviewed; product licence pending"),
         "official_policy_scope_reviewed": gettext("Official policy scope reviewed; product-specific terms pending"),
@@ -2343,7 +2516,7 @@ async def show_map_table(request: Request):
     try:
         if not await _panel_embed_available():
             raise RuntimeError("Panel is unavailable or not browser-accessible")
-        tabulator = await asyncio.to_thread(server_document, PANEL_MAP_TABLE_URL)
+        tabulator = await asyncio.to_thread(_panel_server_document, PANEL_MAP_TABLE_URL)
     except Exception as exc:
         logger.warning("Panel map table could not be embedded: %s", exc)
         tabulator = ""
@@ -2366,7 +2539,7 @@ async def show_adjacency_table(request: Request):
     try:
         if not await _panel_embed_available():
             raise RuntimeError("Panel is unavailable or not browser-accessible")
-        tabulator = await asyncio.to_thread(server_document, PANEL_ADJACENCY_TABLE_URL)
+        tabulator = await asyncio.to_thread(_panel_server_document, PANEL_ADJACENCY_TABLE_URL)
     except Exception as exc:
         logger.warning("Panel adjacency table could not be embedded: %s", exc)
         tabulator = ""
@@ -2389,7 +2562,7 @@ async def show_mapping_table(request: Request):
     try:
         if not await _panel_embed_available():
             raise RuntimeError("Panel is unavailable or not browser-accessible")
-        tabulator = await asyncio.to_thread(server_document, PANEL_MAPPING_TABLE_URL)
+        tabulator = await asyncio.to_thread(_panel_server_document, PANEL_MAPPING_TABLE_URL)
     except Exception as exc:
         logger.warning("Panel mapping table could not be embedded: %s", exc)
         tabulator = ""
