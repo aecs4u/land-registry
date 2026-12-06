@@ -247,6 +247,14 @@ _TEXT: dict[str, tuple[str, str]] = {
     "f_roof_building": ("Edificio OSM", "OSM building"),
     "f_roof_area": ("Impronta nel perimetro della particella", "Footprint clipped to parcel"),
     "f_roof_capacity": ("Intervallo di potenza di screening", "Screened capacity range"),
+    "f_roof_orientation_scenarios": ("Scenari PVGIS di orientamento", "PVGIS orientation scenarios"),
+    "f_roof_east": ("Est", "East"),
+    "f_roof_south": ("Sud", "South"),
+    "f_roof_west": ("Ovest", "West"),
+    "f_roof_tilt": ("Inclinazione ipotizzata", "Assumed tilt"),
+    "f_roof_losses": ("Perdite di sistema ipotizzate", "Assumed system losses"),
+    "f_roof_technology": ("Tecnologia dei moduli", "PV module technology"),
+    "f_roof_crystalline": ("Silicio cristallino", "Crystalline silicon"),
     "f_roof_production": ("Produzione annua stimata", "Estimated annual production"),
     "f_roof_capex": ("Costo iniziale illustrativo", "Illustrative upfront cost"),
     "f_roof_npv": ("Valore attuale netto illustrativo", "Illustrative net present value"),
@@ -256,7 +264,6 @@ _TEXT: dict[str, tuple[str, str]] = {
     "f_roof_included": ("Edifici con stima", "Buildings with estimates"),
     "f_roof_unavailable": ("Edifici senza stima", "Buildings without estimates"),
     "rooftop_building_unavailable": ("Screening non disponibile per questo edificio.", "Screening is unavailable for this building."),
-    "rooftop_stale_cache": ("PVGIS usa una stima in cache scaduta perché la richiesta aggiornata non è riuscita.", "PVGIS is using a stale cached estimate because the current lookup failed."),
     "f_scenario_generation_short": ("Produzione", "Generation"),
     "f_scenario_revenue": ("Ricavi", "Revenue"),
     "f_nightlights_radiance": ("Radiazione annuale", "Annual radiance"),
@@ -1967,8 +1974,6 @@ def build_dossier(
                         "file": file_name,
                         "caption": f"{text['f_roof_building']} {building.get('building_id') or building.get('id')} · {text['f_scenario_cumulative']}",
                     })
-                if building.get("pvgis_cache_status") == "stale_fallback":
-                    roof_blocks.append({"type": "note", "text": text["rooftop_stale_cache"]})
             if table_rows:
                 roof_blocks.insert(0, {
                     "type": "table",
@@ -2007,9 +2012,35 @@ def build_dossier(
                 files["chart_rooftop_total.svg"] = total_chart.encode()
                 roof_blocks.append({"type": "image", "file": "chart_rooftop_total.svg", "caption": text["f_scenario_cumulative"]})
             assumptions = rooftop.get("assumptions") or {}
+            orientation_names = {
+                "east": text["f_roof_east"],
+                "south": text["f_roof_south"],
+                "west": text["f_roof_west"],
+            }
+            orientation_scenarios = []
+            for scenario in assumptions.get("orientation_scenarios") or []:
+                if not isinstance(scenario, dict):
+                    continue
+                orientation = orientation_names.get(str(scenario.get("orientation") or ""))
+                try:
+                    aspect = float(scenario["aspect_degrees"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if orientation:
+                    orientation_scenarios.append(
+                        f"{orientation} ({format_number(aspect, locale, 0)}°)"
+                    )
+            technology = assumptions.get("technology")
+            technology_label = (
+                text["f_roof_crystalline"] if technology == "crystSi" else str(technology or "")
+            )
             roof_blocks.append({"type": "note", "text": text["rooftop_screening_note"]})
             roof_blocks.append(_kv([
                 [text["f_roof_capacity"], f"{assumptions.get('usable_area_fraction')} × {assumptions.get('module_power_kwp_per_sqm')} kWp/m²" if assumptions else None],
+                [text["f_roof_orientation_scenarios"], "; ".join(orientation_scenarios) or None],
+                [text["f_roof_tilt"], _fmt(assumptions.get("tilt_degrees"), locale, 0, "°") if assumptions else None],
+                [text["f_roof_losses"], _pct(assumptions.get("loss_percent"), locale) if assumptions else None],
+                [text["f_roof_technology"], technology_label or None],
                 [text["f_scenario_install_cost"], _fmt(assumptions.get("installation_cost_eur_per_kwp"), locale, 0, "€/kWp") if assumptions else None],
                 [text["f_scenario_electricity_price"], _fmt(assumptions.get("electricity_price_eur_per_kwh"), locale, 3, "€/kWh") if assumptions else None],
                 [text["f_scenario_export_price"], _fmt(assumptions.get("export_price_eur_per_kwh"), locale, 3, "€/kWh") if assumptions else None],

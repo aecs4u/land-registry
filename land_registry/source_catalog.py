@@ -66,12 +66,16 @@ SOURCE_CATALOG = (
             "Catalogo Generale",
         ),
         provider_url="https://cultura.gov.it/sitap-sistema-informativo-territoriale-ambientale-e-paesaggistico",
+        terms_url="https://iccd.cultura.gov.it/it/per-condividere/interoperabilita",
         license_name=None,
         license_basis="upstream_contract_review_pending",
         citation="SITAP; Vincoli in Rete; Catalogo Generale dei Beni Culturali",
         reuse_terms=(
-            "The upstream spatial protection-data contract and dataset-specific reuse terms are pending. "
-            "Catalogo Generale records are catalogue references and are not treated as binding constraints."
+            "The upstream protection-data contract, coverage and dataset-specific reuse terms remain pending. "
+            "ICCD describes Catalogo Generale ArCo linked data as openly queryable and names CC BY 4.0, while "
+            "a representative geometry record names CC BY-SA 4.0; reconcile the applicable terms per dataset/record. "
+            "Location may be cataloguer-entered geometry or system/address geocoding, so preserve the source method. "
+            "Catalogo Generale records are contextual catalogue references, not complete or binding constraints."
         ),
     ),
     SourceCatalogEntry(
@@ -163,6 +167,32 @@ SOURCE_CATALOG = (
         ),
     ),
     SourceCatalogEntry(
+        key="copernicus_urban_atlas_2021",
+        display_name="Copernicus Land Monitoring Service — Urban Atlas 2021",
+        aliases=(
+            "Copernicus Land Monitoring Service — Urban Atlas",
+            "Urban Atlas",
+            "Urban Atlas 2021",
+        ),
+        provider_url="https://land.copernicus.eu/en/products/urban-atlas/urban-atlas-2021",
+        license_name=None,
+        license_basis="official_data_use_policy_reviewed",
+        terms_url="https://land.copernicus.eu/en/data-policy",
+        citation=(
+            "Urban Atlas Land Cover/Land Use 2021 (vector), Europe, 3-yearly; "
+            "DOI 10.2909/05ae1ee1-e550-4e66-b74d-4926322d981a."
+        ),
+        reuse_terms=(
+            "Copernicus Land Monitoring Service products are full, open and free, including for commercial use. "
+            "Redistribution must identify the source and applicable DOI, state adaptations, and avoid implying "
+            "European Union endorsement. No separate licence name is asserted here."
+        ),
+        attribution_text=(
+            "Generated using European Union's Copernicus Land Monitoring Service information; "
+            "Urban Atlas Land Cover/Land Use 2021, DOI 10.2909/05ae1ee1-e550-4e66-b74d-4926322d981a."
+        ),
+    ),
+    SourceCatalogEntry(
         key="ingv_tinitaly",
         display_name="INGV TINITALY 1.1 digital terrain model",
         aliases=("TINITALY", "TINITALY/1.1", "TINItaly DEM", "INGV terrain"),
@@ -241,6 +271,28 @@ SOURCE_CATALOG = (
         provider_url="https://www.istat.it/dati/open-data/",
         license_name="Creative Commons Attribution 4.0 International (CC BY 4.0)",
         license_basis="official_terms_reviewed",
+    ),
+    SourceCatalogEntry(
+        key="worldpop_global2",
+        display_name="WorldPop Global2 R2025A",
+        aliases=("WorldPop", "WorldPop API", "WorldPop Global2 R2025A"),
+        provider_url="https://api.worldpop.org/v3/documentation",
+        license_name="Creative Commons Attribution 4.0 International (CC BY 4.0)",
+        license_basis="official_api_documentation_reviewed",
+        terms_url="https://api.worldpop.org/v3/about",
+        citation=(
+            "WorldPop, Global Demographic Data Project, Global2 R2025A, 100 m population counts, "
+            "University of Southampton; API v3."
+        ),
+        reuse_terms=(
+            "WorldPop API v3 documents CC BY 4.0 and serves modelled population counts on a 100 m grid. "
+            "Parcel totals are modelled area aggregates, not counts of identified occupants. The API does "
+            "not provide parcel-specific confidence intervals for this count. Anonymous API limits are "
+            "60 requests per minute, 1,000 per day and three concurrent requests per source IP; the app "
+            "uses a shared database-backed budget of 50 requests per minute and 900 per day, with three "
+            "30-second leased concurrency slots across service instances."
+        ),
+        attribution_text="WorldPop API · api.worldpop.org/v3 · CC BY 4.0",
     ),
     SourceCatalogEntry(
         key="mef_irpef",
@@ -408,7 +460,11 @@ SOURCE_CATALOG = (
         citation="European Commission Joint Research Centre, PVGIS 5.3, PVGIS-SARAH3.",
         reuse_terms=(
             "PVGIS provides an open API. A named reuse licence for the returned irradiance and production values "
-            "has not been established in this catalog; review the current JRC terms before redistribution."
+            "has not been established in this catalog; review the current JRC terms before redistribution. PVGIS 5.3 "
+            "documents a rate limit of 30 API calls per second per source IP and may return HTTP 529 when "
+            "computation capacity is overloaded. This app reserves a shared database-backed token bucket "
+            "refilling at 20 calls per second with burst capacity five, plus six leased in-flight slots "
+            "across service instances."
         ),
         attribution_text="European Commission Joint Research Centre, Photovoltaic Geographical Information System (PVGIS).",
     ),
@@ -585,26 +641,33 @@ PARCEL_API_FIELD_CATALOG = (
     ),
     ParcelApiFieldCatalogEntry(
         section="land_cover",
-        fields="Dominant CORINE 2018 class and area-weighted class distribution.",
-        source_keys=("copernicus_corine",),
+        fields=(
+            "Dominant CORINE 2018 class and area-weighted class distribution; optional Urban Atlas 2021 "
+            "class shares for parcels inside a provisioned Functional Urban Area."
+        ),
+        source_keys=("copernicus_corine", "copernicus_urban_atlas_2021"),
         provider_note="",
         method_scope=(
             "Polygon parcels are intersected with CLC polygons in EPSG:3035 and grouped by covered area; "
-            "Point queries return the containing CLC class."
+            "Point queries return the containing CLC class. Urban Atlas results are area-weighted vector "
+            "intersections in EPSG:3035 and are limited to FUAs present in the imported 2021 dataset."
         ),
         version_freshness=(
-            "CLC2018_V2020_20u1 (reference year 2018); the product is a fixed historical snapshot."
+            "CLC2018_V2020_20u1 (reference year 2018); Urban Atlas V1 (reference year 2021). "
+            "Both are fixed historical snapshots; Urban Atlas coverage is FUA-limited."
         ),
-        data_shape="Object with the dominant class, distribution, mapped area and coverage.",
+        data_shape="Object with CORINE class, distribution, mapped area and coverage, plus an optional Urban Atlas result and availability state.",
         stable_data_fields=(
             "class_code", "class_name_en", "class_name_it", "level_1_code", "level_2_code",
             "distribution", "covered_area_sqm", "parcel_area_sqm", "coverage_pct", "data_year",
-            "dataset_version", "region_code", "match_method", "spatial_resolution", "doi",
+            "dataset_version", "region_code", "match_method", "spatial_resolution", "doi", "urban_atlas",
         ),
         provider_dynamic_fields=False,
         data_notes=(
             "CLC has a 25 ha minimum mapping unit and 100 m minimum width. A parcel result is broad-area "
-            "land-cover context; coverage_pct reports the share of parcel area intersecting mapped CLC polygons."
+            "land-cover context; coverage_pct reports the share of parcel area intersecting mapped CLC polygons. "
+            "Urban Atlas has 0.25 ha urban and 1 ha rural minimum mapping units and covers selected FUAs only; "
+            "its unavailable state must distinguish outside-FUA coverage from an unprovisioned source."
         ),
         stable_field_descriptions=(
             ("class_code", "string — dominant three-level CORINE nomenclature code."),
@@ -618,6 +681,7 @@ PARCEL_API_FIELD_CATALOG = (
             ("dataset_version", "string — source release identifier."),
             ("match_method", "string — area_weighted_intersection or point_in_polygon."),
             ("spatial_resolution", "string — source minimum mapping unit and minimum linear width."),
+            ("urban_atlas", "object — Urban Atlas 2021 result or explicit outside-FUA/source-unavailable state."),
         ),
     ),
     ParcelApiFieldCatalogEntry(

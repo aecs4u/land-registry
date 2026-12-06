@@ -43,7 +43,6 @@ from aecs4u_domain.real_estate.land_registry_schemas import (
     ZoneResponseBase,
     ZoneUpdateRequestBase,
 )
-from aecs4u_domain.real_estate.models import ParcelIdentity, ParcelVersion
 from pydantic import BaseModel, ConfigDict, Field as PydanticField, field_validator, model_validator
 from sqlmodel import Field
 
@@ -149,6 +148,10 @@ class SavedParcelResponse(SavedParcelResponseBase, table=False):
     tags: list[str] = Field(default_factory=list)
     is_favorite: bool = False
     hazard_alerts_opt_in: bool = False
+    hazard_alert_status: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Latest alert-feed evaluation; unknown status is not a finding of no hazard.",
+    )
     active_hazard: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -224,6 +227,24 @@ ZoneDetailResponse = _compat_schema("ZoneDetailResponse", ZoneDetailResponseBase
 ZoneListResponse = _compat_schema("ZoneListResponse", ZoneListResponseBase)
 ZoneResponse = _compat_schema("ZoneResponse", ZoneResponseBase)
 ZoneUpdateRequest = _compat_schema("ZoneUpdateRequest", ZoneUpdateRequestBase)
+
+_LAZY_MODEL_EXPORTS = frozenset({"ParcelIdentity", "ParcelVersion"})
+
+
+def __getattr__(name: str):
+    """Load legacy domain model exports only when a consumer requests them."""
+    if name not in _LAZY_MODEL_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    from aecs4u_domain.real_estate import models as domain_models
+
+    value = getattr(domain_models, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | _LAZY_MODEL_EXPORTS)
 
 __all__ = [
     "CacheMetadata",

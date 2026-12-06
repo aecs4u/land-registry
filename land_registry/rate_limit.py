@@ -19,6 +19,8 @@ _RULES = (
     # PV economics invokes the external PVGIS service on cache misses; limit
     # individual clients more tightly than the general enrichment API.
     ("/api/v1/enrichment/solar-economics/", "solar-economics", 20, 60),
+    # Parcel population is delegated to the public WorldPop API on cache misses.
+    ("/api/v1/enrichment/population/", "worldpop-population", 10, 60),
     ("/api/v1/upload-qpkg", "upload", 12, 60),
     ("/api/v1/generate-map", "upload", 12, 60),
     ("/api/v1/load-cadastral-files", "load", 20, 60),
@@ -100,7 +102,14 @@ class RateLimitMiddleware:
         if path.startswith(_SKIP_PREFIXES):
             await self.app(scope, receive, send)
             return
-        for prefix, bucket, capacity, period_seconds in _RULES:
+        # PDF generation consumes storage and report-renderer capacity. Keep
+        # the POST burst below the general API cap; durable quotas await Q5.
+        rules = (
+            (("/api/v1/documents/", "parcel-documents", 10, 60),)
+            if scope.get("method") == "POST" and path.startswith("/api/v1/documents/")
+            else _RULES
+        )
+        for prefix, bucket, capacity, period_seconds in rules:
             if path.startswith(prefix):
                 now = time.monotonic()
                 self._prune(now)

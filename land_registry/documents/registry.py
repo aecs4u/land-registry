@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,6 +21,9 @@ class DocumentTypeSpec:
     audience_it: str = "Proprietari e professionisti"
     audience_en: str = "Owners and professionals"
     page_range: str = "4–8 pages"
+    available: bool = True
+    availability_reason_it: str = ""
+    availability_reason_en: str = ""
 
     def as_dict(self, locale: str = "it") -> dict[str, Any]:
         english = locale.lower().startswith("en")
@@ -32,6 +36,10 @@ class DocumentTypeSpec:
             "page_range": self.page_range,
             "required_inputs": list(self.required_inputs),
             "sections": list(self.sections),
+            "available": self.available,
+            "availability_reason": (
+                self.availability_reason_en if english else self.availability_reason_it
+            ) or None,
         }
 
 
@@ -83,9 +91,46 @@ DOCUMENT_TYPES: tuple[DocumentTypeSpec, ...] = (
         ("cadastre", "location", "buildings", "risks", "terrain", "land_cover", "population", "income", "omi"),
         audience_it="Acquirenti e professionisti immobiliari", audience_en="Buyers and real-estate professionals", page_range="6–10 pages",
     ),
+    DocumentTypeSpec(
+        "valore-ricostruzione", "Valore di ricostruzione", "Reconstruction value",
+        "Stima un costo di ricostruzione da superfici e costi unitari documentati.",
+        "Estimates a reconstruction cost from documented areas and unit costs.",
+        "Non è disponibile finché non sono scelti e verificati una fonte dei costi, il relativo riuso e il metodo di calcolo.",
+        "Unavailable until a cost source, reuse terms and calculation method have been selected and reviewed.",
+        ("cadastre", "buildings", "reconstruction_cost"),
+        audience_it="Proprietari, tecnici e professionisti assicurativi",
+        audience_en="Owners, property professionals and insurance professionals",
+        page_range="3–5 pages",
+        available=False,
+        availability_reason_it="In attesa della scelta e verifica della fonte dei costi di ricostruzione e del relativo riuso.",
+        availability_reason_en="Waiting for a selected and reviewed reconstruction-cost source and reuse terms.",
+    ),
+    DocumentTypeSpec(
+        "rischio-assicurativo", "Esposizione assicurativa", "Insurance exposure",
+        "Riunisce evidenze di pericolo e ipotesi documentate sul valore di ricostruzione.",
+        "Combines hazard evidence with documented reconstruction-value assumptions.",
+        "Non è una polizza, una valutazione assicurativa o una consulenza legale. Applicabilità, esclusioni e scadenze richiedono verifica ufficiale.",
+        "This is not an insurance policy, insurance valuation or legal advice. Applicability, exemptions and deadlines require official review.",
+        ("cadastre", "risks", "reconstruction_cost"),
+        audience_it="Imprese, proprietari e professionisti assicurativi",
+        audience_en="Businesses, owners and insurance professionals",
+        page_range="4–7 pages",
+        available=False,
+        availability_reason_it="In attesa della verifica legale, della fonte dei costi e dei criteri di applicabilità.",
+        availability_reason_en="Waiting for legal review, a reconstruction-cost source and verified applicability criteria.",
+    ),
 )
 
 _BY_ID = {item.id: item for item in DOCUMENT_TYPES}
+
+# Q7's 30-day archive, 90-day resolved-alert and PDF+manifest policies are
+# approved. Keep archive creation fail-closed until the deployed database and
+# object-store backup lifecycle and scheduled purge have been verified.
+DOCUMENT_ARCHIVE_ENABLED = False
+DOCUMENT_ARCHIVE_DISABLED_REASON = {
+    "it": "Archiviazione sospesa finché non sono verificate la cancellazione a 30 giorni e la scadenza dei backup.",
+    "en": "Archiving is paused until 30-day deletion and backup expiry are verified.",
+}
 
 
 def get_document_type(type_id: str) -> DocumentTypeSpec | None:
@@ -101,7 +146,8 @@ def missing_inputs(type_id: str, inputs: dict[str, Any]) -> list[str]:
         missing.append("confirmed")
     if "surface_sqm" in inputs:
         try:
-            if float(inputs["surface_sqm"]) <= 0:
+            surface = float(inputs["surface_sqm"])
+            if not math.isfinite(surface) or surface <= 0 or surface > 10_000_000:
                 missing.append("surface_sqm")
         except (TypeError, ValueError):
             missing.append("surface_sqm")

@@ -129,7 +129,7 @@ def test_panel_eval_is_allowed_only_for_live_authenticated_table_embed(monkeypat
     monkeypatch.setattr(main, "_panel_embed_available", available)
     monkeypatch.setattr(
         main,
-        "server_document",
+        "_panel_server_document",
         lambda _url: (
             '<script>const panelUrl = '
             '"http://127.0.0.1:5006/dashboard/autoload.js?bokeh-autoload-element=1";'

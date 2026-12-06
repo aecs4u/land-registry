@@ -3,17 +3,10 @@ import io
 import pandas as pd
 import panel as pn
 
-from land_registry.shared_state import SharedState
+from land_registry.shared_state import STATE
 
 
 pn.extension("tabulator")
-
-# --- Initial empty DataFrame (replaced with real data when user loads files) ---
-base_df = pd.DataFrame()
-
-# Shared state instance (import this same object in FastAPI)
-STATE = SharedState(base_df=base_df)
-
 
 # ---- Reactive view: recompute when STATE.version changes ----
 def make_table(_):

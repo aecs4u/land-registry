@@ -97,10 +97,14 @@
     if (!date) return '';
     const minutes = Math.floor(Math.max(0, now.getTime() - date.getTime()) / 60000);
     if (minutes < 1) return translate(tr, 'less than 1 min ago');
+    if (minutes === 1) return translate(tr, '1 min ago');
     if (minutes < 90) return translate(tr, '{n} min ago', { n: minutes });
     const hours = Math.floor(minutes / 60);
+    if (hours === 1) return translate(tr, '1 hour ago');
     if (hours < 48) return translate(tr, '{n} hours ago', { n: hours });
-    return translate(tr, '{n} days ago', { n: Math.floor(hours / 24) });
+    const days = Math.floor(hours / 24);
+    if (days === 1) return translate(tr, '1 day ago');
+    return translate(tr, '{n} days ago', { n: days });
   }
 
   function median(values) {

@@ -9,6 +9,7 @@ is unavailable.
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,6 +20,16 @@ uvicorn = pytest.importorskip("uvicorn")
 @pytest.fixture(scope="module")
 def server():
     from land_registry.main import app
+    from land_registry.routers.auth import get_current_user, get_current_user_optional
+
+    overridden = (get_current_user, get_current_user_optional)
+    previous = {key: app.dependency_overrides.get(key) for key in overridden}
+    test_user = SimpleNamespace(
+        id="browser-test-user", email="browser-test@example.test", first_name="Browser",
+        last_name="Test", full_name="Browser Test", image_url=None,
+    )
+    for key in overridden:
+        app.dependency_overrides[key] = lambda: test_user
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -34,6 +45,11 @@ def server():
     yield f"http://127.0.0.1:{port}"
     instance.should_exit = True
     thread.join(timeout=10)
+    for key, value in previous.items():
+        if value is None:
+            app.dependency_overrides.pop(key, None)
+        else:
+            app.dependency_overrides[key] = value
 
 
 @pytest.fixture(scope="module")
@@ -60,9 +76,9 @@ def test_map_backs_off_and_reports_outage(server, browser):
         else route.continue_(),
     )
     page.goto(f"{server}/map?lat=45.4384&lng=10.9916&zoom=15", wait_until="domcontentloaded")
-    # Retries back off (about 1.5 s, then 3 s) and give up; allow them to finish,
+    # Retries back off (8 s, then 16 s) and give up; allow them to finish,
     # then require the page to go quiet. An uncapped loop never does.
-    page.wait_for_timeout(9000)
+    page.wait_for_timeout(32000)
     seen_after_settle = len(tile_requests)
     page.wait_for_timeout(5000)
     seen_later = len(tile_requests)

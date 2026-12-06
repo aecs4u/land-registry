@@ -13,8 +13,10 @@ import hashlib
 import json
 import logging
 import math
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import httpx
 
@@ -37,9 +39,22 @@ MODULE_POWER_KWP_PER_SQM = (0.18, 0.20)
 REFERENCE_TILT_DEGREES = 30.0
 REFERENCE_LOSS_PERCENT = 14.0
 PVGIS_TIMEOUT_SECONDS = 9.0
+PVGIS_REQUEST_WALL_TIMEOUT_SECONDS = 12.0
 PVGIS_CACHE_DAYS = 30
+PVGIS_STALE_MAX_DAYS = 90
 MAX_BUILDINGS_PER_PARCEL = 8
 _pvgis_semaphore = asyncio.Semaphore(3)
+# PVGIS 5.3 documents 30 API calls/second per source IP. Keep this app below
+# that shared-IP limit and coordinate active work across Cloud Run instances.
+PVGIS_PROVIDER_PER_SECOND_BUDGET = 20
+PVGIS_PROVIDER_BURST_CAPACITY = 5
+PVGIS_PROVIDER_CONCURRENCY_LIMIT = 6
+PVGIS_PROVIDER_SLOT_LEASE_SECONDS = 30
+PVGIS_ORIENTATION_SCENARIOS = (
+    ("east", "east_facing_screening", -90.0),
+    ("south", "south_facing_reference", 0.0),
+    ("west", "west_facing_screening", 90.0),
+)
 
 _ROOF_ASSUMPTIONS = {
     "usable_area_fraction": list(USABLE_AREA_FRACTION),
@@ -47,8 +62,8 @@ _ROOF_ASSUMPTIONS = {
     "method": "clipped OSM footprint area × usable-area fraction × module power density",
     "tilt_degrees": REFERENCE_TILT_DEGREES,
     "orientation_scenarios": [
-        {"label": "east_or_west_screening", "aspect_degrees": 90.0},
-        {"label": "south_facing_reference", "aspect_degrees": 0.0},
+        {"orientation": orientation, "label": label, "aspect_degrees": aspect}
+        for orientation, label, aspect in PVGIS_ORIENTATION_SCENARIOS
     ],
     "loss_percent": REFERENCE_LOSS_PERCENT,
     "technology": "crystSi",
@@ -66,6 +81,91 @@ _ROOF_ASSUMPTIONS = {
     "economic_assumption_reference_date": "2026-12-05",
     "replacement_assumption": "No inverter or module replacement costs are included.",
 }
+
+
+@asynccontextmanager
+async def _pvgis_api_slot():
+    """Reserve shared per-IP request budget and an in-flight PVGIS slot.
+
+    Database coordination is completed before opening the HTTP request so the
+    connection is not held while PVGIS computes. If coordination is unavailable,
+    callers fail closed and may use their stale cache entry.
+    """
+    from land_registry.database import get_async_db
+
+    pool = await get_async_db().get_pool()
+    owner = uuid4()
+    slot = None
+    unavailable_reason = None
+    try:
+        async with pool.acquire(timeout=2.0) as connection:
+            slot_row = await connection.fetchrow(
+                """WITH candidate AS (
+                       SELECT slot_id
+                       FROM pvgis_api_request_slots
+                       WHERE lease_until IS NULL OR lease_until <= CURRENT_TIMESTAMP
+                       ORDER BY slot_id
+                       FOR UPDATE SKIP LOCKED
+                       LIMIT 1
+                   )
+                   UPDATE pvgis_api_request_slots AS available
+                   SET lease_owner = $1,
+                       lease_until = CURRENT_TIMESTAMP + ($2::int * INTERVAL '1 second')
+                   FROM candidate
+                   WHERE available.slot_id = candidate.slot_id
+                   RETURNING available.slot_id""",
+                owner,
+                PVGIS_PROVIDER_SLOT_LEASE_SECONDS,
+            )
+            if slot_row is None:
+                unavailable_reason = "provider_busy"
+            else:
+                slot = int(slot_row["slot_id"])
+                async with connection.transaction():
+                    budget_row = await connection.fetchrow(
+                        """WITH refilled AS (
+                               SELECT budget_key,
+                                      LEAST(
+                                          $1::numeric,
+                                          token_balance + GREATEST(
+                                              0::numeric,
+                                              EXTRACT(EPOCH FROM (clock_timestamp() - updated_at))::numeric * $2::numeric
+                                          )
+                                      ) AS available_tokens
+                               FROM pvgis_api_request_budget
+                               WHERE budget_key = TRUE
+                               FOR UPDATE
+                           )
+                           UPDATE pvgis_api_request_budget AS budget
+                           SET token_balance = CASE
+                                   WHEN refilled.available_tokens >= 1
+                                       THEN refilled.available_tokens - 1
+                                   ELSE refilled.available_tokens
+                               END,
+                               updated_at = clock_timestamp()
+                           FROM refilled
+                           WHERE budget.budget_key = refilled.budget_key
+                           RETURNING refilled.available_tokens >= 1 AS allowed""",
+                        PVGIS_PROVIDER_BURST_CAPACITY,
+                        PVGIS_PROVIDER_PER_SECOND_BUDGET,
+                    )
+                    if budget_row is None or not budget_row["allowed"]:
+                        unavailable_reason = "provider_rate_limited"
+        yield unavailable_reason
+    finally:
+        if slot is not None:
+            try:
+                async with pool.acquire(timeout=2.0) as connection:
+                    await connection.execute(
+                        """UPDATE pvgis_api_request_slots
+                           SET lease_owner = NULL, lease_until = NULL
+                           WHERE slot_id = $1 AND lease_owner = $2""",
+                        slot,
+                        owner,
+                    )
+            except Exception:
+                # The lease expires automatically if release cannot reach Postgres.
+                log.debug("PVGIS API slot release failed", exc_info=True)
 
 
 def _cache_key(latitude: float, longitude: float, aspect: float) -> tuple[str, dict[str, Any]]:
@@ -86,15 +186,18 @@ def _cache_key(latitude: float, longitude: float, aspect: float) -> tuple[str, d
     return hashlib.sha256(raw.encode()).hexdigest(), parameters
 
 
-async def _cached_yield(cache_key: str, *, allow_stale: bool = False) -> dict[str, Any] | None:
+async def _cached_yield(cache_key: str) -> dict[str, Any] | None:
     try:
         from land_registry.database import get_async_db
 
         row = await get_async_db().fetchrow(
-            """SELECT payload, fetched_at, expires_at FROM pvgis_rooftop_cache
-               WHERE cache_key = $1 AND ($2::boolean OR expires_at > CURRENT_TIMESTAMP)""",
+            """SELECT payload, fetched_at, expires_at,
+                      expires_at > CURRENT_TIMESTAMP AS is_fresh
+               FROM pvgis_rooftop_cache
+               WHERE cache_key = $1
+                 AND fetched_at >= CURRENT_TIMESTAMP - ($2::int * INTERVAL '1 day')""",
             cache_key,
-            allow_stale,
+            PVGIS_STALE_MAX_DAYS,
         )
     except Exception:
         log.debug("PVGIS cache read unavailable", exc_info=True)
@@ -111,6 +214,7 @@ async def _cached_yield(cache_key: str, *, allow_stale: bool = False) -> dict[st
     if result is not None:
         result["cache_fetched_at"] = row["fetched_at"].isoformat() if row["fetched_at"] else None
         result["cache_expires_at"] = row["expires_at"].isoformat() if row["expires_at"] else None
+        result["stale"] = not bool(row["is_fresh"])
     return result
 
 
@@ -145,10 +249,9 @@ async def _store_yield(cache_key: str, parameters: dict[str, Any], result: dict[
 async def _pvgis_yield(latitude: float, longitude: float, aspect: float) -> dict[str, Any] | None:
     key, parameters = _cache_key(latitude, longitude, aspect)
     cached = await _cached_yield(key)
-    if cached is not None:
+    if cached is not None and not cached.get("stale"):
         return {**cached, "cache_status": "hit", "stale": False}
 
-    stale = await _cached_yield(key, allow_stale=True)
     query = {
         "lat": parameters["latitude"],
         "lon": parameters["longitude"],
@@ -163,10 +266,18 @@ async def _pvgis_yield(latitude: float, longitude: float, aspect: float) -> dict
     }
     try:
         async with _pvgis_semaphore:
-            async with httpx.AsyncClient(timeout=PVGIS_TIMEOUT_SECONDS) as client:
-                response = await client.get(PVGIS_SOURCE_URL, params=query)
-                response.raise_for_status()
-                payload = response.json()
+            async with _pvgis_api_slot() as unavailable_reason:
+                if unavailable_reason:
+                    if cached is not None:
+                        return {**cached, "cache_status": "stale_fallback", "stale": True}
+                    return None
+                async with httpx.AsyncClient(timeout=PVGIS_TIMEOUT_SECONDS) as client:
+                    response = await asyncio.wait_for(
+                        client.get(PVGIS_SOURCE_URL, params=query),
+                        timeout=PVGIS_REQUEST_WALL_TIMEOUT_SECONDS,
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
         annual = float(payload["outputs"]["totals"]["fixed"]["E_y"])
         if not math.isfinite(annual) or annual <= 0:
             raise ValueError("PVGIS returned no positive annual energy")
@@ -180,10 +291,10 @@ async def _pvgis_yield(latitude: float, longitude: float, aspect: float) -> dict
         }
         await _store_yield(key, parameters, result)
         return {**result, "cache_status": "miss", "stale": False}
-    except (httpx.HTTPError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        if stale is not None:
-            return {**stale, "cache_status": "stale_fallback", "stale": True}
+    except Exception as exc:
         log.info("PVGIS rooftop lookup unavailable (%s)", type(exc).__name__)
+        if cached is not None:
+            return {**cached, "cache_status": "stale_fallback", "stale": True}
         return None
 
 
@@ -326,11 +437,11 @@ async def aget_rooftop_solar(
         capacity_min = area * USABLE_AREA_FRACTION[0] * MODULE_POWER_KWP_PER_SQM[0]
         capacity_max = area * USABLE_AREA_FRACTION[1] * MODULE_POWER_KWP_PER_SQM[1]
         async with semaphore:
-            east_west, south = await asyncio.gather(
-                _pvgis_yield(latitude, longitude, 90.0),
-                _pvgis_yield(latitude, longitude, 0.0),
-            )
-        if east_west is None or south is None:
+            scenario_results = await asyncio.gather(*(
+                _pvgis_yield(latitude, longitude, aspect)
+                for _, _, aspect in PVGIS_ORIENTATION_SCENARIOS
+            ))
+        if any(result is None for result in scenario_results):
             return {
                 "id": f"{item.get('osm_type')}:{item.get('osm_id')}",
                 "building_id": f"{item.get('osm_type')}:{item.get('osm_id')}",
@@ -339,8 +450,18 @@ async def aget_rooftop_solar(
                 "footprint_area_sqm": round(area, 2),
                 "status": "unavailable",
             }
-        yield_min = min(float(east_west["annual_yield_kwh_per_kwp"]), float(south["annual_yield_kwh_per_kwp"]))
-        yield_max = max(float(east_west["annual_yield_kwh_per_kwp"]), float(south["annual_yield_kwh_per_kwp"]))
+        pvgis_scenarios = {
+            label: {**result, "orientation": label, "assumed_aspect_degrees": aspect}
+            for (label, _, aspect), result in zip(PVGIS_ORIENTATION_SCENARIOS, scenario_results, strict=True)
+            if result is not None
+        }
+        ranked_scenarios = sorted(
+            pvgis_scenarios.values(),
+            key=lambda scenario: float(scenario["annual_yield_kwh_per_kwp"]),
+        )
+        low_yield_scenario, high_yield_scenario = ranked_scenarios[0], ranked_scenarios[-1]
+        yield_min = float(low_yield_scenario["annual_yield_kwh_per_kwp"])
+        yield_max = float(high_yield_scenario["annual_yield_kwh_per_kwp"])
         low_economics, method = calculate_economics(yield_min, capacity_min, economics_assumptions)
         high_economics, _ = calculate_economics(yield_max, capacity_max, economics_assumptions)
         return {
@@ -358,9 +479,9 @@ async def aget_rooftop_solar(
             "annual_yield_kwh_per_kwp": {"min": round(yield_min, 1), "max": round(yield_max, 1)},
             "roof_orientation": {
                 "value": None,
-                "basis": "East-west and south-facing scenarios; roof orientation not observed",
+                "basis": "East-, south- and west-facing scenarios; roof orientation not observed",
             },
-            "orientation_basis": "PVGIS orientation scenarios are assumptions, not measured roof planes",
+            "orientation_basis": "PVGIS east, south and west orientation scenarios are assumptions, not measured roof planes",
             "assumptions": [
                 "45–65% of clipped footprint area treated as usable for module layout",
                 "0.18–0.20 kWp per usable square metre",
@@ -370,10 +491,12 @@ async def aget_rooftop_solar(
             "uncertainty": [
                 "OSM footprint completeness is unknown",
                 "Roof pitch, orientation, shading, obstructions and structural capacity are not observed",
-                "PVGIS east-west and south-facing scenarios do not cover every possible roof plane",
+                "PVGIS east, south and west scenarios do not cover every possible roof plane",
             ],
             "orientation_observed": False,
-            "pvgis_cache_status": "stale_fallback" if east_west.get("stale") or south.get("stale") else "fresh",
+            "pvgis_cache_status": "stale_fallback" if any(
+                scenario.get("stale") for scenario in pvgis_scenarios.values()
+            ) else "fresh",
             "assumed_location": {"latitude": round(latitude, 5), "longitude": round(longitude, 5), "method": "point on source OSM footprint"},
             "capacity_kwp": {"min": round(capacity_min, 2), "max": round(capacity_max, 2)},
             "annual_production_kwh": {
@@ -390,7 +513,11 @@ async def aget_rooftop_solar(
                 "cash_flows_low": low_economics.get("cash_flows") or [],
                 "cash_flows_high": high_economics.get("cash_flows") or [],
             },
-            "pvgis": {"low_yield_scenario": east_west, "high_yield_scenario": south},
+            "pvgis": {
+                "orientation_scenarios": pvgis_scenarios,
+                "low_yield_scenario": low_yield_scenario,
+                "high_yield_scenario": high_yield_scenario,
+            },
         }
 
     buildings = await asyncio.gather(*(enrich_building(item) for item in footprints))

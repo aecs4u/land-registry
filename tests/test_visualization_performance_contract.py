@@ -228,5 +228,5 @@ def test_panel_table_routes_do_not_block_the_event_loop() -> None:
         route_body = source.split(f"async def {route_name}", 1)[1].split(
             "@app.get", 1
         )[0]
-        assert "await asyncio.to_thread(server_document," in route_body
+        assert "await asyncio.to_thread(_panel_server_document," in route_body
         assert panel_url in route_body

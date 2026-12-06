@@ -16,9 +16,8 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from sqlalchemy import DateTime
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -87,7 +86,17 @@ def to_asyncpg_url(raw: str | None) -> str | None:
     sslmode = params.pop("sslmode", None)
     if sslmode and sslmode != "disable":
         params.setdefault("ssl", "require")
-    return urlunsplit((scheme, netloc, path, urlencode(params), fragment))
+    # ``urlunsplit`` collapses the empty-authority form
+    # ``postgresql:///database`` to ``postgresql:/database``. SQLAlchemy
+    # accepts the former (using the local PostgreSQL socket/default host),
+    # but its URL parser rejects the latter.
+    converted = f"{scheme}://{netloc}{path}"
+    encoded_query = urlencode(params)
+    if encoded_query:
+        converted += f"?{encoded_query}"
+    if fragment:
+        converted += f"#{fragment}"
+    return converted
 
 
 def init_engine(database_url: str) -> None:

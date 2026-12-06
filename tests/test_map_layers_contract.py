@@ -18,7 +18,7 @@ FRONTEND_SOURCE = Path(__file__).parents[1] / "land_registry" / "static" / "enri
 
 def test_catalog_covers_every_allow_listed_spatial_relation():
     # The catalog reads prepared source relations directly (views for the
-    # administrative levels, foreign tables for the hazard, EGMS, OMI and solar
+    # administrative levels, foreign tables/views for the hazard, EGMS, OMI and solar
     # sources) instead of the former canonical ``facts``/``serving`` relations.
     tables = {layer.table for layer in MAP_LAYERS}
     assert {
@@ -29,7 +29,7 @@ def test_catalog_covers_every_allow_listed_spatial_relation():
         "spatial.cadastral_parcel",
         "spatial.cadastral_sheet",
         "public.sezioni_urbane",
-        "zornade.zone_omi",
+        "omi_v2_ref.v_zone_geometry",
         "stats_export.cap_subcomunali",
         "hazards.flood_hazard",
         "hazards.landslide_hazard",
@@ -60,6 +60,17 @@ def test_catalog_ids_are_safe_and_have_feature_ids():
     assert get_map_layer("maritime-concessions").id_column == "row_id"
     assert get_map_layer("geo-boundaries").role == "admin-substitute"
     assert get_map_layer("geo-boundaries").public()["role"] == "admin-substitute"
+
+
+def test_heritage_map_layer_filters_to_reviewed_authoritative_records():
+    query = PostgresMapLayerSource._query_relation(
+        get_map_layer("heritage-protections"), "spatial.protection_area"
+    )
+
+    assert "licence_reviewed IS TRUE" in query
+    assert "geometry_precision IS NOT NULL" in query
+    assert "spatial_relation IN ('contains', 'intersects', 'within_distance')" in query
+    assert "lower(trim(source)) IN ('vincoli in rete', 'carta del rischio', 'catalogo generale dei beni culturali')" in query
 
 
 class _Connection:
@@ -162,8 +173,8 @@ def test_mvt_query_is_allowlisted_and_attribute_bearing():
     source = PostgresMapLayerSource(_ConnectionSource(connection))
 
     assert asyncio.run(source.read_mvt("market-zones", 12, 2100, 1500)) == b"mvt"
-    assert "zornade.zone_omi" in connection.sql
-    assert '"codzona"' in connection.sql
+    assert "omi_v2_ref.v_zone_geometry" in connection.sql
+    assert '"zone_code"' in connection.sql
     assert "ST_AsMVT" in connection.sql
     assert "%s" not in connection.sql and "$2::text" in connection.sql
     # Clip and simplify before transforming; no exact intersect on huge polygons.
@@ -305,14 +316,16 @@ async def test_point_enrichment_uses_local_copy_when_canonical_query_fails():
     source = MagicMock(available=True)
     source.read_feature_at_point = AsyncMock(side_effect=RuntimeError("database unavailable"))
     local_lookup = Mock(return_value=feature)
+    local_lookup_thread = AsyncMock(return_value=feature)
 
     with patch.object(enrichment_module.stats_service, "cadastral_store_available", return_value=True), \
          patch.object(enrichment_module.stats_service, "get_parcel_at_point", local_lookup), \
+         patch.object(enrichment_module.asyncio, "to_thread", local_lookup_thread), \
          patch.object(enrichment_module, "get_map_layer_source", return_value=source):
         result = await enrichment_module.get_parcel_at_point(42.07, 11.85)
 
     assert result == feature
-    local_lookup.assert_called_once_with(42.07, 11.85)
+    local_lookup_thread.assert_awaited_once_with(local_lookup, 42.07, 11.85)
 
 
 @pytest.mark.asyncio
@@ -671,9 +684,10 @@ def test_geojson_flag_filter_ignores_unknown_columns_and_layers_without_them():
 class _ProtectionConnection(_Connection):
     """Answers the readiness probes: relation, columns and per-type row existence."""
 
-    def __init__(self, types_with_rows):
+    def __init__(self, types_with_rows, *, reviewed_heritage=False):
         super().__init__()
         self.types_with_rows = set(types_with_rows)
+        self.reviewed_heritage = reviewed_heritage
 
     async def fetch(self, sql, *params):
         return [
@@ -681,25 +695,31 @@ class _ProtectionConnection(_Connection):
             for name in (
                 "id", "protection_type", "category", "source", "source_id", "source_label",
                 "act_reference", "source_url", "is_binding", "source_release", "geom",
+                "licence_reviewed", "geometry_type", "geometry_precision", "spatial_relation",
+                "distance_m", "distance_method",
             )
         ]
 
     async def fetchval(self, sql, *params):
         if "to_regclass" in sql:
             return "spatial.protection_area"
+        if "licence_reviewed IS TRUE" in sql:
+            return self.reviewed_heritage
         return params[0] in self.types_with_rows
 
 
 @pytest.mark.parametrize(
-    ("loaded", "expected"),
+    ("loaded", "reviewed_heritage", "expected"),
     [
-        ({"landscape"}, {"landscape-constraints"}),
-        ({"landscape", "cultural_heritage"}, {"landscape-constraints", "heritage-protections"}),
-        (set(), set()),
+        ({"landscape"}, False, {"landscape-constraints"}),
+        ({"landscape", "cultural_heritage"}, False, {"landscape-constraints"}),
+        ({"landscape", "cultural_heritage"}, True, {"landscape-constraints", "heritage-protections"}),
+        (set(), False, set()),
     ],
 )
-def test_protection_layers_are_offered_only_when_their_type_has_rows(loaded, expected):
-    source = PostgresMapLayerSource(connection_source=_ConnectionSource(_ProtectionConnection(loaded)))
+def test_protection_layers_are_offered_only_when_reviewed_heritage_exists(loaded, reviewed_heritage, expected):
+    connection = _ProtectionConnection(loaded, reviewed_heritage=reviewed_heritage)
+    source = PostgresMapLayerSource(connection_source=_ConnectionSource(connection))
     assert asyncio.run(source.available_protection_layer_ids()) == expected
 
 
@@ -790,28 +810,26 @@ def test_dense_layers_have_caps_that_fit_their_measured_worst_tiles():
     assert get_map_layer("cadastral-parcels").size_column == "area_sqm"
 
 
-def test_feature_details_quote_mixed_case_id_column():
-    # OGR-imported layers key on "OGC_FID"; unquoted, Postgres folds it to
-    # ogc_fid and the detail lookup fails.
-    connection = _Connection(row={"OGC_FID": 26937, "codcom": "H501"})
+def test_feature_details_use_the_v2_geometry_source_id():
+    connection = _Connection(row={"source_feature_id": 26937, "zone_code": "B1"})
     source = PostgresMapLayerSource(_ConnectionSource(connection))
 
     result = asyncio.run(source.read_feature_details("market-zones", 26937))
 
     assert result["id"] == 26937
-    assert 't."OGC_FID" = $1' in connection.sql
+    assert 't."source_feature_id" = $1' in connection.sql
     assert connection.params == (26937,)
 
 
-def test_market_zones_read_the_omi_source_table_directly():
-    # The layer used to read a Stats-side materialized copy of a foreign-table chain. It now reads the omi
-    # database's indexed zornade.zone_omi, with no fallback relations.
+def test_market_zones_read_the_omi_v2_geometry_export_directly():
+    # The stable export owns geometry and its public display fields.
     from land_registry.map_layers import _DIRECT_LAYER_SOURCES
 
     layer = get_map_layer("market-zones")
-    assert layer.table == "zornade.zone_omi"
+    assert layer.table == "omi_v2_ref.v_zone_geometry"
+    assert layer.id_column == "source_feature_id"
     assert not hasattr(layer, "fallback_tables")
-    assert _DIRECT_LAYER_SOURCES["market-zones"] == ("omi", "zornade.zone_omi")
+    assert _DIRECT_LAYER_SOURCES["market-zones"] == ("omi", "omi_v2_ref.v_zone_geometry")
 
 
 def test_anbsc_layer_reads_the_export_schema_of_the_anbsc_database():

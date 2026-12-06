@@ -1,6 +1,7 @@
 """Contracts for automatic parcel-to-OMI-zone matching."""
 
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -54,13 +55,18 @@ def test_missing_boundaries_degrade_to_an_unmatched_result(monkeypatch) -> None:
 async def test_at_point_endpoint_dispatches_spatial_lookup(monkeypatch) -> None:
     monkeypatch.setattr(
         enrichment_module.stats_service,
-        "get_omi_zone_at_point",
-        lambda province, lat, lng: {"matched": True, "zone": "C2", "province": province},
+        "aget_omi_zone_at_point",
+        AsyncMock(return_value={"matched": True, "zone": "C2", "province": "Milano"}),
     )
 
-    result = await enrichment_module.get_omi_zone_at_point("Milano", 45.46, 9.19)
+    result = await enrichment_module.get_omi_zone_at_point(
+        "Milano", 45.46, 9.19, comune=None
+    )
 
     assert result == {"matched": True, "zone": "C2", "province": "Milano"}
+    enrichment_module.stats_service.aget_omi_zone_at_point.assert_awaited_once_with(
+        "Milano", 45.46, 9.19, cadastral_code=None
+    )
     assert "/omi/at-point" in [route.path for route in enrichment_router.routes]
 
 

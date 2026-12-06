@@ -181,6 +181,9 @@ msgstr "Search Parcels"
 msgid "Foglio"
 msgstr "Sheet"
 
+msgid "How is this computed?"
+msgstr "How is this computed?"
+
 msgid "Particella"
 msgstr "Parcel"
 
@@ -1294,6 +1297,63 @@ msgstr "SISTER buildings"
 msgid "OMI estimate for SISTER buildings"
 msgstr "OMI estimate for SISTER buildings"
 
+msgid "Property value estimate"
+msgstr "Property value estimate"
+
+msgid "Confirmed OMI estimate"
+msgstr "Confirmed OMI estimate"
+
+msgid "Confirmed units"
+msgstr "Confirmed units"
+
+msgid "Confirmation required"
+msgstr "Confirmation required"
+
+msgid "Confirmed surface"
+msgstr "Confirmed surface"
+
+msgid "Indicative OMI range from the confirmed {basis} surface, selected property type and zone."
+msgstr "Indicative OMI range from the confirmed {basis} surface, selected property type and zone."
+
+msgid "Sum of OMI ranges for individually confirmed SISTER units; unconfirmed units are excluded."
+msgstr "Sum of OMI ranges for individually confirmed SISTER units; unconfirmed units are excluded."
+
+msgid "No property total is shown until surface, surface basis, type and quote are confirmed."
+msgstr "No property total is shown until surface, surface basis, type and quote are confirmed."
+
+msgid "Value / mean municipal taxable income"
+msgstr "Value / mean municipal taxable income"
+
+msgid "Income year"
+msgstr "Income year"
+
+msgid "year"
+msgstr "year"
+
+msgid "1 comparable zone"
+msgstr "1 comparable zone"
+
+msgid "Only 1 comparable zone was found; at least {minimum} are needed."
+msgstr "Only 1 comparable zone was found; at least {minimum} are needed."
+
+msgid "1 individually confirmed unit is included."
+msgstr "1 individually confirmed unit is included."
+
+msgid "The OMI zone was not detected; this SISTER estimate uses the selected category quote in one municipality zone."
+msgstr "The OMI zone was not detected; this SISTER estimate uses the selected category quote in one municipality zone."
+
+msgid "1 min ago"
+msgstr "1 min ago"
+
+msgid "1 hour ago"
+msgstr "1 hour ago"
+
+msgid "1 day ago"
+msgstr "1 day ago"
+
+msgid "This figure divides the indicative property value by one municipal taxpayer’s mean taxable income. It is not household affordability or a mortgage ratio."
+msgstr "This figure divides the indicative property value by one municipal taxpayer’s mean taxable income. It is not household affordability or a mortgage ratio."
+
 msgid "Central estimate"
 msgstr "Central estimate"
 
@@ -1711,6 +1771,9 @@ msgstr "Delete failed"
 msgid "Delete from archive"
 msgstr "Delete from archive"
 
+msgid "Export PDF and manifest"
+msgstr "Export PDF and manifest"
+
 msgid "Distance"
 msgstr "Distance"
 
@@ -1834,6 +1897,9 @@ msgstr "Not observed"
 msgid "Notify me about fresh severe fire or DPC alerts for this parcel"
 msgstr "Notify me about fresh severe fire or DPC alerts for this parcel"
 
+msgid "Parcel alerts are paused until the retention and export policy is approved."
+msgstr "Parcel alerts are paused until the configured backup and restore lifecycle is verified."
+
 msgid "Only the largest mapped footprints are included in this response."
 msgstr "Only the largest mapped footprints are included in this response."
 
@@ -1845,6 +1911,9 @@ msgstr "Open parcel documents ({n})"
 
 msgid "Other buildings"
 msgstr "Other buildings"
+
+msgid "Residential and other building classes are unavailable because this source provides footprints without a verified use classification."
+msgstr "Residential and other building classes are unavailable because this source provides footprints without a verified use classification."
 
 msgid "Parcel relation"
 msgstr "Parcel relation"
@@ -1887,6 +1956,12 @@ msgstr "Server-calculated estimate"
 
 msgid "Show all sections"
 msgstr "Show all sections"
+
+msgid "Print all sections"
+msgstr "Print all sections"
+
+msgid "Preparing print view…"
+msgstr "Preparing print view…"
 
 msgid "Sign in to generate documents or view your archive."
 msgstr "Sign in to generate documents or view your archive."
@@ -1990,6 +2065,9 @@ msgstr "Rooftop screening unavailable for this building."
 msgid "PVGIS is using a stale cached estimate because the current lookup failed."
 msgstr "PVGIS is using a stale cached estimate because the current lookup failed."
 
+msgid "PVGIS is using a stale cached estimate because the current lookup failed. The oldest cached estimate was retrieved on {date}."
+msgstr "PVGIS is using a stale cached estimate because the current lookup failed. The oldest cached estimate was retrieved on {date}."
+
 msgid "Mapped building footprints"
 msgstr "Mapped building footprints"
 
@@ -2016,3 +2094,165 @@ msgstr "Reference date"
 
 msgid "No inverter or module replacement costs are included."
 msgstr "No inverter or module replacement costs are included."
+
+msgid "Alert feed status"
+msgstr "Alert feed status"
+
+msgid "Current feed"
+msgstr "Current feed"
+
+msgid "Current feed; coverage unknown"
+msgstr "Current feed; coverage unknown"
+
+msgid "Stale source data"
+msgstr "Stale source data"
+
+msgid "Partial source coverage"
+msgstr "Partial source coverage"
+
+msgid "Alert source unavailable"
+msgstr "Alert source unavailable"
+
+msgid "Status unknown; no clear hazard conclusion"
+msgstr "Status unknown; no clear hazard conclusion"
+
+msgid "Checked: {time}"
+msgstr "Checked: {time}"
+
+msgid "Archived figures in this section"
+msgstr "Archived figures in this section"
+
+msgid "Live parcel area"
+msgstr "Live parcel area"
+
+msgid "Snapshot matches the current parcel area."
+msgstr "Snapshot matches the current parcel area."
+
+msgid "Snapshot differs from the current parcel area."
+msgstr "Snapshot differs from the current parcel area."
+
+msgid "Not available yet"
+msgstr "Not available yet"
+
+msgid "More parcel actions"
+msgstr "More parcel actions"
+
+msgid "Parcel identity document"
+msgstr "Parcel identity document"
+
+msgid "Site risk report"
+msgstr "Site risk report"
+
+msgid "Current panel value: {value}"
+msgstr "Current panel value: {value}"
+
+msgid "Matches the saved document"
+msgstr "Matches the saved document"
+
+msgid "Differs from the saved document"
+msgstr "Differs from the saved document"
+
+msgid "Official API documentation and licence reviewed"
+msgstr "Official API documentation and licence reviewed"
+
+msgid "Census-section population"
+msgstr "Census-section population"
+
+msgid "Modelled population (WorldPop)"
+msgstr "Modelled population (WorldPop)"
+
+msgid "Modelled parcel population"
+msgstr "Modelled parcel population"
+
+msgid "Modelled estimate"
+msgstr "Modelled estimate"
+
+msgid "A cadastral parcel reference is required for this population estimate."
+msgstr "A cadastral parcel reference is required for this population estimate."
+
+msgid "The parcel geometry is unavailable for this population estimate."
+msgstr "The parcel geometry is unavailable for this population estimate."
+
+msgid "The parcel geometry cannot be processed by the population source."
+msgstr "The parcel geometry cannot be processed by the population source."
+
+msgid "The WorldPop service has temporarily limited requests. Retry later."
+msgstr "The WorldPop service has temporarily limited requests. Retry later."
+
+msgid "The WorldPop data release or a value for this location is unavailable."
+msgstr "The WorldPop data release or a value for this location is unavailable."
+
+msgid "WorldPop data are temporarily unavailable."
+msgstr "WorldPop data are temporarily unavailable."
+
+msgid "Modelled population estimate"
+msgstr "Modelled population estimate"
+
+msgid "Population density in this polygon"
+msgstr "Population density in this polygon"
+
+msgid "people/km²"
+msgstr "people/km²"
+
+msgid "Modelled area"
+msgstr "Modelled area"
+
+msgid "Confidence interval"
+msgstr "Confidence interval"
+
+msgid "Not provided for this parcel estimate"
+msgstr "Not provided for this parcel estimate"
+
+msgid "Modelled population on a 100 m grid; not a census of parcel occupants."
+msgstr "Modelled population on a 100 m grid; not a census of parcel occupants."
+
+msgid "Urban Atlas classes"
+msgstr "Urban Atlas classes"
+
+msgid "Urban Atlas source"
+msgstr "Urban Atlas source"
+
+msgid "Urban Atlas method"
+msgstr "Urban Atlas method"
+
+msgid "Class labels are shown in the source language."
+msgstr "Class labels are shown in the source language."
+
+msgid "Urban Atlas mapped area"
+msgstr "Urban Atlas mapped area"
+
+msgid "Urban Atlas parcel coverage"
+msgstr "Urban Atlas parcel coverage"
+
+msgid "Document archiving is unavailable until its retention policy is approved."
+msgstr "Document archiving is paused until 30-day deletion and backup expiry are verified."
+
+msgid "Archiving unavailable"
+msgstr "Archiving unavailable"
+
+msgid "East-, south- and west-facing scenarios; roof orientation not observed"
+msgstr "East-, south- and west-facing scenarios; roof orientation not observed"
+
+msgid "PVGIS east, south and west orientation scenarios are assumptions, not measured roof planes"
+msgstr "PVGIS east, south and west orientation scenarios are assumptions, not measured roof planes"
+
+msgid "OSM footprint completeness is unknown"
+msgstr "OSM footprint completeness is unknown"
+
+msgid "PVGIS east, south and west scenarios do not cover every possible roof plane"
+msgstr "PVGIS east, south and west scenarios do not cover every possible roof plane"
+
+msgid "45–65% of clipped footprint area treated as usable for module layout"
+msgstr "45–65% of clipped footprint area treated as usable for module layout"
+
+msgid "0.18–0.20 kWp per usable square metre"
+msgstr "0.18–0.20 kWp per usable square metre"
+
+msgid "30° tilt, 14% system losses, crystalline silicon"
+msgstr "30° tilt, 14% system losses, crystalline silicon"
+
+msgid "Illustrative 20-year economic assumptions; not a current quote or tariff forecast"
+msgstr "Illustrative 20-year economic assumptions; not a current quote or tariff forecast"
+
+msgid "Roof pitch, orientation, shading, obstructions and structural capacity are not observed"
+msgstr "Roof pitch, orientation, shading, obstructions and structural capacity are not observed"

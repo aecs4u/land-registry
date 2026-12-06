@@ -260,7 +260,7 @@ class OmiEstimateRequest(BaseModel):
     zona: str = Field(..., min_length=1, max_length=16)
     cod_tipologia: str = Field(..., min_length=1, max_length=32)
     stato_conservazione: Optional[str] = Field(None, max_length=64)
-    area_sqm: float = Field(..., gt=0, le=10_000_000)
+    area_sqm: float = Field(..., gt=0, le=10_000_000, allow_inf_nan=False)
 
 
 # ``enrichment_status`` probes every store (file and database checks that can
@@ -497,6 +497,19 @@ async def get_parcel_building_footprints(
             detail=f"No cadastral parcel found for '{national_reference}'",
         )
     return result
+
+
+@enrichment_router.get("/population/{national_reference}")
+async def get_parcel_modelled_population(
+    national_reference: str,
+    id: Annotated[Optional[int], Query(ge=1, description="Canonical map feature id of the selected parcel")] = None,
+):
+    """Return a WorldPop modelled population aggregate for the parcel polygon."""
+    parcel = await get_parcel_by_reference(national_reference, id=id)
+    from land_registry.worldpop_population import estimate_parcel_population
+
+    geometry = parcel.get("geometry") if isinstance(parcel, dict) else None
+    return await estimate_parcel_population(geometry)
 
 
 @enrichment_router.get("/anncsu-addresses/{national_reference}")
