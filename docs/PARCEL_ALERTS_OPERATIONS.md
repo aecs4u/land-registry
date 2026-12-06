@@ -14,6 +14,10 @@ python -m land_registry.parcel_alerts
 It reads opted-in parcel rows and notifications from `DATABASE_URL`, the
 hazards and source stores through `STATS_POSTGRES_DSN`, DPC bulletin records
 through the hazards database, and FIRMS detections through `FIRMS_MAP_KEY`.
+`STATS_POSTGRES_DSN` is to be deprecated: it is listed under
+`scheduler.job_secrets` so that only this job receives it, and it needs a
+per-source replacement. The deploy workflow's secret-name check may not cover
+that key, so confirm the secret exists before deploying the job.
 The Cloud Run runtime service account needs Secret Manager access to those
 secrets. The deploy workflow validates secret names before building; it does
 not read or print their values.

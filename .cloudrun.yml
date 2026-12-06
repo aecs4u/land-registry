@@ -34,20 +34,31 @@ secrets:
   CLERK_JWKS_URL: LAND_REGISTRY_CLERK_JWKS_URL
   LOGFIRE_TOKEN: LAND_REGISTRY_LOGFIRE_TOKEN
   CADASTRAL_POSTGRES_DSN: LAND_REGISTRY_CADASTRAL_POSTGRES_DSN
-  STATS_POSTGRES_DSN: LAND_REGISTRY_STATS_POSTGRES_DSN
   FIRMS_MAP_KEY: LAND_REGISTRY_FIRMS_MAP_KEY
 
 # The shared workflow invokes this idempotent provisioning hook after the
 # Cloud Run service passes its health check. It deploys the alert runner as a
 # separate Cloud Run Job and updates its hourly Cloud Scheduler trigger.
 scheduler:
+  # Q7 policy is approved, and the runner now includes bounded archive and
+  # resolved-alert cleanup. Keep the trigger dormant until the configured
+  # database/object-store backup expiry and restore procedure are verified.
+  # Alert opt-in/matching also remains behind PARCEL_ALERTS_ENABLED.
+  enabled: false
+  # Set true to deploy the job alone (no trigger) and verify cleanup by hand.
+  deploy_job_for_verification: false
   provision: scripts/ops/apply_cloud_scheduler_jobs.sh
+  # STATS_POSTGRES_DSN is to be deprecated: only the alert job gets it, never
+  # the web service. Replace it with per-source DSNs before it is removed.
+  job_secrets:
+    STATS_POSTGRES_DSN: LAND_REGISTRY_STATS_POSTGRES_DSN
   job: land-registry-parcel-alerts
   name: land-registry-parcel-alerts-hourly
   schedule: "0 * * * *"
   time_zone: Europe/Rome
   invoker_service_account: land-registry-runtime@apps-aecs4u.iam.gserviceaccount.com
   task_timeout: 900s
+  job_max_retries: 3
   attempt_deadline: 320s
   max_retry_attempts: 3
 
@@ -55,3 +66,11 @@ scheduler:
 # before probing, and the map source (cadastral_sales) has no cadastral-parcels
 # data yet, so /ready returns 503. Add `ready: /ready` once it is populated.
 health: /health
+
+# Approved application retention policy. The provider/restore field stays
+# false until operators read back both the database and object-store settings.
+retention:
+  document_archive_days: 30
+  resolved_alert_days: 90
+  deleted_backup_max_days: 30
+  backup_restore_verified: false
