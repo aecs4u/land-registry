@@ -497,7 +497,14 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Application startup complete - Panel server disabled outside debug mode")
 
-    yield
+    assistant_mcp_server = getattr(app.state, "assistant_mcp_server", None)
+    if assistant_mcp_server is not None:
+        # Mounted ASGI sub-app lifespans are not entered by Starlette's mount;
+        # the shared MCP SDK session manager must be owned by this app.
+        async with assistant_mcp_server.session_manager.run():
+            yield
+    else:
+        yield
 
     # ========== SHUTDOWN ==========
     logger.info("Shutting down application...")
@@ -574,6 +581,19 @@ app = FastAPI(
         "defaultModelExpandDepth": -1,
     },
 )
+
+# If the shared assistant distribution or MCP host configuration is unavailable,
+# keep the web app running and leave the MCP mount absent. Other UI/API routes do
+# not depend on MCP startup.
+try:
+    from land_registry.assistant.mcp_server import create_land_registry_mcp_app
+
+    _assistant_mcp_server, _assistant_mcp_app = create_land_registry_mcp_app()
+    app.state.assistant_mcp_server = _assistant_mcp_server
+    app.mount("/mcp", _assistant_mcp_app, name="land-registry-mcp")
+except (ImportError, RuntimeError, ValueError) as exc:
+    app.state.assistant_mcp_server = None
+    logger.warning("Land Registry MCP server is unavailable: %s", exc)
 
 # aecs4u_auth's SecurityHeadersMiddleware (added below by setup_auth) stamps
 # every response with Cross-Origin-Resource-Policy: same-origin, which blocks

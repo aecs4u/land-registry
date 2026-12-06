@@ -54,6 +54,7 @@ dependencies = [
     "aecs4u-stats",
     "aecs4u-storage",
     "aecs4u-theme",
+    "aecs4u-assistant-tools[agent,mcp]",
     "babel>=2.18.0",
     "qrcode>=7.4",  # QR code on the parcel dossier cover
     # GHSL raster sampling for urban/rural classification
@@ -167,6 +168,7 @@ ignore = ["E402", "E722"]
 
 [tool.uv.sources]
 aecs4u-auth = { git = "https://github.com/aecs4u/aecs4u-auth.git", branch = "main" }
+aecs4u-assistant-tools = { git = "https://github.com/aecs4u/aecs4u-assistant.git", branch = "main", subdirectory = "packages/tool_service" }
 aecs4u-billing = { git = "https://github.com/aecs4u/aecs4u-billing.git", branch = "main" }
 aecs4u-documents = { git = "https://github.com/aecs4u/aecs4u-documents.git", branch = "main" }
 aecs4u-domain = { git = "https://github.com/aecs4u/aecs4u-domain.git", branch = "main" }
