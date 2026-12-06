@@ -1280,12 +1280,17 @@ class PostgresMapLayerSource:
                 async with layer_source.connection() as connection:
                     if layer.id in CADASTRAL_LAYER_IDS and layer_source is self.cadastral_connection_source:
                         check = await regional_health(connection, layer.id, relation)
+                        metadata = await connection.fetchrow(
+                            """
+                            SELECT to_regnamespace($1::text) IS NOT NULL AS schema_exists,
+                                   current_database() AS database_name
+                            """,
+                            schema,
+                        )
                         check.update({
                             "schema": schema,
-                            "schema_exists": bool(await connection.fetchval(
-                                "SELECT to_regnamespace($1::text) IS NOT NULL", schema
-                            )),
-                            "database_name": await connection.fetchval("SELECT current_database()"),
+                            "schema_exists": bool(metadata["schema_exists"]),
+                            "database_name": metadata["database_name"],
                             "source_database": source_database,
                         })
                         checks.append(check)
