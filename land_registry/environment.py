@@ -1,165 +1,104 @@
-"""Load shared and environment-specific configuration once per process."""
+"""Load shared and Land Registry configuration for one runtime profile."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Mapping
 
-from dotenv import dotenv_values
-
+from aecs4u_domain.config import load_environment_profile, normalize_environment
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE_ROOT = PROJECT_ROOT.parent
-ENVIRONMENT_ALIASES = {
-    "dev": "development",
-    "development": "development",
-    "test": "testing",
-    "testing": "testing",
-    "stage": "staging",
-    "staging": "staging",
-    "prod": "production",
-    "production": "production",
+_WORKSPACE_PREFIXES = (
+    "LAND_REGISTRY_",
+    "CADASTRAL_",
+    "ANNCSU_",
+    "ISTAT_",
+    "OMI_",
+    "PVP_",
+    "MIGLIORIASTE_",
+)
+_EXTRA_APP_BASE_FILES = ("environments/shared.env",)
+_EXTRA_APP_PROFILE_FILES = ("environments/{environment}.env",)
+_APP_PROFILE_PATTERN = ".env.{environment}"
+_DERIVED_APP_SETTINGS = {
+    "development": {"LAND_REGISTRY_RELOAD": "true", "CADASTRAL_USE_LOCAL_FILES": "true"},
+    "testing": {"LAND_REGISTRY_RELOAD": "false", "CADASTRAL_USE_LOCAL_FILES": "false"},
+    "staging": {"LAND_REGISTRY_RELOAD": "false", "CADASTRAL_USE_LOCAL_FILES": "false"},
+    "production": {"LAND_REGISTRY_RELOAD": "false", "CADASTRAL_USE_LOCAL_FILES": "false"},
 }
-
-_DERIVED_SETTINGS = {
-    "development": {
-        "DEBUG": "true",
-        "LOG_LEVEL": "DEBUG",
-        "LOGFIRE_ENVIRONMENT": "development",
-        "LAND_REGISTRY_RELOAD": "true",
-        "CADASTRAL_USE_LOCAL_FILES": "true",
-    },
-    "testing": {
-        "DEBUG": "false",
-        "LOG_LEVEL": "DEBUG",
-        "LOGFIRE_ENVIRONMENT": "testing",
-        "LAND_REGISTRY_RELOAD": "false",
-        "CADASTRAL_USE_LOCAL_FILES": "false",
-    },
-    "staging": {
-        "DEBUG": "false",
-        "LOG_LEVEL": "INFO",
-        "LOGFIRE_ENVIRONMENT": "staging",
-        "LAND_REGISTRY_RELOAD": "false",
-        "CADASTRAL_USE_LOCAL_FILES": "false",
-    },
-    "production": {
-        "DEBUG": "false",
-        "LOG_LEVEL": "INFO",
-        "LOGFIRE_ENVIRONMENT": "production",
-        "LAND_REGISTRY_RELOAD": "false",
-        "CADASTRAL_USE_LOCAL_FILES": "false",
-    },
-}
-
-_loaded_environment: str | None = None
+_loaded_profile = None
 
 
-def normalize_environment(value: str | None) -> str:
-    """Return the canonical environment name, defaulting to development."""
-    selected = (value or "dev").strip().lower()
-    try:
-        return ENVIRONMENT_ALIASES[selected]
-    except KeyError as exc:
-        raise ValueError(
-            f"Unknown ENVIRONMENT {value!r}; choose dev, test, staging, or production"
-        ) from exc
-
-
-def _read_env_file(path: Path) -> dict[str, str]:
-    if not path.is_file():
-        return {}
-    return {
-        key: value
-        for key, value in dotenv_values(path, interpolate=False).items()
-        if key and value is not None
-    }
-
-
-def _overlay(target: dict[str, str], values: Mapping[str, str]) -> None:
-    target.update(values)
+def _load_profile(environ=None):
+    return load_environment_profile(
+        PROJECT_ROOT,
+        workspace_prefixes=_WORKSPACE_PREFIXES,
+        extra_app_base_files=_EXTRA_APP_BASE_FILES,
+        app_profile_pattern=_APP_PROFILE_PATTERN,
+        extra_app_profile_patterns=_EXTRA_APP_PROFILE_FILES,
+        environ=environ,
+    )
 
 
 def load_environment() -> str:
-    """Load profile files while preserving process environment precedence.
+    """Load the four dotenv layers and retain Land Registry's database rules.
 
-    Staging intentionally reads only the production database URL (``DATABASE_URL`` or
-    ``LAND_REGISTRY_POSTGRES_DSN_PROD``) from the production files
-    so it can use the production app database without loading production secrets
-    for other services.
+    Staging intentionally uses the production database URL, selected from the
+    production profile, while production prefers an explicit DATABASE_URL.
     """
-    global _loaded_environment
-    if _loaded_environment is not None:
-        return _loaded_environment
+    global _loaded_profile
+    if _loaded_profile is not None:
+        return _loaded_profile.environment
 
-    process_values = dict(os.environ)
-    base_values = _read_env_file(PROJECT_ROOT / ".env")
-    selected = normalize_environment(process_values.get("ENVIRONMENT") or base_values.get("ENVIRONMENT"))
+    profile = _load_profile()
+    selected = profile.environment
+    process_values = profile.process_values
 
-    values: dict[str, str] = {}
-    # Workspace-wide defaults (../.env, ../.env.<profile>) are the lowest layer;
-    # everything below this project overrides them.
-    _overlay(values, _read_env_file(WORKSPACE_ROOT / ".env"))
-    _overlay(values, _read_env_file(WORKSPACE_ROOT / f".env.{selected}"))
-    _overlay(values, _read_env_file(PROJECT_ROOT / "environments" / "shared.env"))
-    _overlay(values, base_values)
-    _overlay(values, _read_env_file(PROJECT_ROOT / "environments" / f"{selected}.env"))
-    _overlay(values, _read_env_file(PROJECT_ROOT / f".env.{selected}"))
-
-    # Production reads its database from the shared LAND_REGISTRY_POSTGRES_DSN_PROD
-    # (../.env.production) unless DATABASE_URL is set explicitly.
-    if selected == "production" and "DATABASE_URL" not in values and values.get("LAND_REGISTRY_POSTGRES_DSN_PROD"):
-        values["DATABASE_URL"] = values["LAND_REGISTRY_POSTGRES_DSN_PROD"]
+    if selected == "production" and "DATABASE_URL" not in process_values:
+        if not profile.values.get("DATABASE_URL"):
+            production_dsn = profile.values.get("LAND_REGISTRY_POSTGRES_DSN_PROD")
+            if production_dsn:
+                os.environ["DATABASE_URL"] = production_dsn
 
     if selected == "staging" and "DATABASE_URL" not in process_values:
-        # Ignore base/staging URLs so staging cannot silently use a dev DB.
-        values.pop("DATABASE_URL", None)
-        production_values = {
-            **_read_env_file(WORKSPACE_ROOT / ".env.production"),
-            **_read_env_file(PROJECT_ROOT / ".env.production"),
-        }
-        production_database_url = production_values.get("DATABASE_URL") or production_values.get("LAND_REGISTRY_POSTGRES_DSN_PROD")
+        os.environ.pop("DATABASE_URL", None)
+        production_profile = _load_profile(environ={"ENVIRONMENT": "production"})
+        production_database_url = (
+            production_profile.values.get("DATABASE_URL")
+            or production_profile.values.get("LAND_REGISTRY_POSTGRES_DSN_PROD")
+        )
         if production_database_url:
-            values["DATABASE_URL"] = production_database_url
+            os.environ["DATABASE_URL"] = production_database_url
 
-    values["ENVIRONMENT"] = selected
-
-    # DEBUG and log levels are environment-derived. Only an explicit process
-    # setting may override them; profile files cannot accidentally diverge.
-    for key in _DERIVED_SETTINGS[selected]:
-        values.pop(key, None)
-    for key, value in _DERIVED_SETTINGS[selected].items():
-        if key not in process_values:
+    # These are app-specific environment switches. Their profile-file values
+    # remain valid overrides; otherwise derive them from ENVIRONMENT.
+    for key, value in _DERIVED_APP_SETTINGS[selected].items():
+        explicit_profile_value = any(
+            str(layer.get(key, "")).strip() for layer in profile.layers[3:]
+        )
+        if key not in process_values and not explicit_profile_value:
             os.environ[key] = value
 
-    for key, value in values.items():
-        if key not in process_values:
-            os.environ[key] = value
-
-    # Databases this project uses (POSTGRES_DATABASES, comma-separated). Their
-    # per-profile DSNs live once in ../.env.<profile> as
-    # <NAME>_POSTGRES_DSN_<LOCALHOST|TEST|STAGING|PROD>; expose the active one
-    # under the plain <NAME>_POSTGRES_DSN name the code reads, never overriding
-    # an explicitly configured value.
-    dsn_suffix = {"development": "LOCALHOST", "testing": "TEST", "staging": "STAGING", "production": "PROD"}[selected]
+    dsn_suffix = {
+        "development": "LOCALHOST",
+        "testing": "TEST",
+        "staging": "STAGING",
+        "production": "PROD",
+    }[selected]
     for database in os.environ.get("POSTGRES_DATABASES", "").split(","):
         name = database.strip().upper()
         dsn = os.environ.get(f"{name}_POSTGRES_DSN_{dsn_suffix}") if name else None
         if dsn and f"{name}_POSTGRES_DSN" not in os.environ:
             os.environ[f"{name}_POSTGRES_DSN"] = dsn
 
-    # Normalize shorthand selectors even when they came from the process.
-    os.environ["ENVIRONMENT"] = selected
-
-    # The installed shared auth package still reads the historical browser
-    # alias. Keep the canonical setting authoritative and expose both names.
+    # The installed shared auth package still reads the historical browser alias.
     if "CLERK_PUBLISHABLE_KEY" not in os.environ and "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" in os.environ:
         os.environ["CLERK_PUBLISHABLE_KEY"] = os.environ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"]
     if "CLERK_PUBLISHABLE_KEY" in os.environ:
         os.environ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"] = os.environ["CLERK_PUBLISHABLE_KEY"]
 
-    _loaded_environment = selected
+    os.environ["ENVIRONMENT"] = selected
+    _loaded_profile = profile
     return selected
 
 
