@@ -115,17 +115,22 @@
           <p class="map-muted map-provider-disclosure">{{ _('Basemap tiles are loaded from external map providers. See the privacy page for details.') }} <a href="/privacy">{{ _('Privacy') }}</a></p>
         </div>
       </div>
-      <button type="button" class="map-round-button" id="mapGuideButton" title="{{ _('Open map guide') }}" aria-label="{{ _('Open map guide') }}" aria-haspopup="dialog" aria-controls="mapWelcomeDialog">?</button>
-      <button type="button" class="map-round-button" id="purchasesOpenButton" title="{{ _('My purchases') }}" aria-label="{{ _('My purchases') }}">€</button>
-      <button type="button" class="map-round-button" id="locateButton" title="{{ _('Locate me') }}" aria-label="{{ _('Locate me') }}">⌖</button>
-      <button type="button" class="map-round-button" id="shareButton" title="{{ _('Copy map link') }}" aria-label="{{ _('Copy map link') }}">↗</button>
-      <button type="button" class="map-round-button" id="resetButton" title="{{ _('Reset view') }}" aria-label="{{ _('Reset view') }}">⌂</button>
       <button type="button" class="map-round-button" id="tableToggle" title="{{ _('Attribute table') }}" aria-label="{{ _('Attribute table') }}" aria-controls="mapTableCard" aria-expanded="false">▤</button>
       <button type="button" class="map-round-button" id="sisterBatchToggle" title="{{ _('SISTER query batch') }}" aria-label="{{ _('SISTER query batch') }}" aria-controls="sisterBatchCard" aria-expanded="false"><img class="map-round-button-logo" src="{{ asset_url('sister-logo.svg') }}" alt="" width="22" height="22" aria-hidden="true"></button>
-      <button type="button" class="map-round-button" id="mapCoordinatesToggle" title="{{ _('Show cursor coordinates') }}" aria-label="{{ _('Show cursor coordinates') }}" aria-pressed="false">⌖</button>
-      <button type="button" class="map-round-button" id="mapMiniMapToggle" title="{{ _('Toggle overview map') }}" aria-label="{{ _('Toggle overview map') }}" aria-pressed="false">▣</button>
-      <button type="button" class="map-round-button" id="googleMapsButton" title="{{ _('Open Google Maps') }}" aria-label="{{ _('Open Google Maps') }}">G</button>
-      <button type="button" class="map-round-button" id="streetViewButton" title="{{ _('Open Street View') }}" aria-label="{{ _('Open Street View') }}">S</button>
+      <button type="button" class="map-round-button" id="locateButton" title="{{ _('Locate me') }}" aria-label="{{ _('Locate me') }}">⌖</button>
+      <button type="button" class="map-round-button" id="purchasesOpenButton" title="{{ _('My purchases') }}" aria-label="{{ _('My purchases') }}">€</button>
+      <div class="map-more-control">
+        <button type="button" class="map-round-button" id="mapMoreToggle" title="{{ _('More tools') }}" aria-label="{{ _('More tools') }}" aria-controls="mapMorePopover" aria-expanded="false">⋯</button>
+        <div class="map-more-popover" id="mapMorePopover" role="group" aria-label="{{ _('More tools') }}" hidden>
+          <button type="button" class="map-more-item" id="mapGuideButton" aria-haspopup="dialog" aria-controls="mapWelcomeDialog"><span aria-hidden="true">?</span><span>{{ _('Open map guide') }}</span></button>
+          <button type="button" class="map-more-item" id="shareButton"><span aria-hidden="true">↗</span><span>{{ _('Copy map link') }}</span></button>
+          <button type="button" class="map-more-item" id="resetButton"><span aria-hidden="true">⌂</span><span>{{ _('Reset view') }}</span></button>
+          <button type="button" class="map-more-item" id="mapCoordinatesToggle" aria-pressed="false"><span aria-hidden="true">⌖</span><span>{{ _('Show cursor coordinates') }}</span></button>
+          <button type="button" class="map-more-item" id="mapMiniMapToggle" aria-pressed="false"><span aria-hidden="true">▣</span><span>{{ _('Toggle overview map') }}</span></button>
+          <button type="button" class="map-more-item" id="googleMapsButton"><span aria-hidden="true">G</span><span>{{ _('Open Google Maps') }}</span></button>
+          <button type="button" class="map-more-item" id="streetViewButton"><span aria-hidden="true">S</span><span>{{ _('Open Street View') }}</span></button>
+        </div>
+      </div>
     </div>
 
     <div id="directMap" class="direct-map" role="region" aria-label="{{ _('Interactive cadastral map') }}"></div>

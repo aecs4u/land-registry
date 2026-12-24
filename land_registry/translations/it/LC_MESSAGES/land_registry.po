@@ -6846,3 +6846,12 @@ msgstr "Ipotesi economiche illustrative su 20 anni; non sono un preventivo corre
 
 msgid "Roof pitch, orientation, shading, obstructions and structural capacity are not observed"
 msgstr "Pendenza, orientamento, ombreggiamento, ostacoli e capacità strutturale della copertura non sono stati rilevati"
+
+msgid "More tools"
+msgstr "Altri strumenti"
+
+msgid "Show cursor coordinates"
+msgstr "Mostra le coordinate del cursore"
+
+msgid "Toggle overview map"
+msgstr "Mostra o nascondi la mappa d'insieme"

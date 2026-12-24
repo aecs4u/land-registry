@@ -2,6 +2,9 @@
 
 **Date:** 2026-12-24 · **Target:** `scripts/start.sh --env staging` on `http://localhost:8011` · **Commit:** `a7f32e7` plus uncommitted work
 **Previous audit:** [UI_QUALITY_AUDIT_2026-11-19.md](UI_QUALITY_AUDIT_2026-11-19.md) · **Screenshots:** [`ui-audit-2026-12-24/`](ui-audit-2026-12-24/)
+**Supplemental Chrome audit:** [UI_QUALITY_AUDIT_CHROME_2026-12-24.md](UI_QUALITY_AUDIT_CHROME_2026-12-24.md), completed later the same day in a signed-in session.
+
+> **Status update, 2026-12-24:** The later Chrome audit confirmed that the Shortlist opens and shows saved parcels (H2 is fixed). It also found two related toolbar layout faults, C-H1 and C-H2, now fixed in the uncommitted `map-v2.css` changes: the basemap picker is visible and the toolbar stops above the zoom controls. A browser test checks those controls at four window sizes. At 1366×623 the toolbar still needs scrolling and shows only about six of its twelve buttons; a “More” menu remains a follow-up. Other primary-audit findings remain open unless noted in the supplemental audit.
 
 ## 1. Summary
 
@@ -58,13 +61,15 @@ The layers panel shows its overlays as "Not available right now". The same condi
 
 **Fix:** configure staging's map sources. Also return 503 from the hierarchy endpoints when the source is missing: today the finder says "No cadastral area available", which reads as a fact about the data instead of an outage.
 
-### H2. The Shortlist button does nothing [S] [L]
+### H2. The Shortlist button did nothing [S] [L] — fixed 2026-12-24
 
 Every click throws `ReferenceError: setBasemapPickerOpen is not defined`, and the panel stays hidden. Saving a parcel works, but the user cannot open the list on the map.
 
 **Cause:** `setShortlistOpen()` at `land_registry/static/map-v2.js:8104` calls `setBasemapPickerOpen`, a `const` declared inside another function at line 8447.
 **Fix:** move the helper to module scope. Add a browser test that opens the Shortlist and fails on any page error.
 **Screenshot:** `flow-shortlist2-desktop.png`
+
+**Later verification:** the signed-in Chrome audit opened the Shortlist and showed three saved parcels. See the supplemental audit for the remaining map-control layout findings and current toolbar fix status.
 
 ### H3. Parcel details return 500 for every parcel tried [S] [L]
 
@@ -166,3 +171,13 @@ Minor axe results: heading order on Profile and Settings; repeated logo text on 
 3. **Translation and theme:** M4, M5, M6, M11.
 4. **Map layout:** H5, H6, M7, M9, M10.
 5. **Re-test** the enrichment sections and the untested items in section 2 once staging has data.
+
+## 9. Later same-day Chrome findings
+
+The supplemental [Chrome audit](UI_QUALITY_AUDIT_CHROME_2026-12-24.md) adds findings from a signed-in session at 2048×903, 1366×623 and 500×673. It confirms the Shortlist fix and records toolbar fixes made after that session. The major additional findings are:
+
+- **C-H1 and C-H2:** the basemap picker was clipped and the toolbar obscured zoom/fullscreen controls. Both are fixed in the current uncommitted CSS and covered by a browser test; the toolbar still needs a “More” menu on short windows.
+- **C-H3 to C-H5:** map data remains unavailable, notifications still fail, and opening a saved parcel reports a misleading not-found/coverage message during the outage.
+- **C-M1 to C-M11:** further panel overlap, Escape handling, translation, theme, profile/privacy copy and API-key availability issues are detailed in the supplemental audit.
+
+The Chrome session used the production database in read-only fashion and did not verify Python fixes made after its server process started. Its limitations and the full evidence are documented in the supplemental report.

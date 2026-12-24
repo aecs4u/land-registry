@@ -581,7 +581,7 @@ def test_audit_2026_10_17_sheet_layout_and_overlap_rules():
     assert ".map-layers-card { max-height: calc(100% - 70px - var(--map-attribution-clearance)); }" in STYLES
     # M4/M5: the table and the basemap popover sit beside the sheet, not under it.
     assert ".map-table-card { right: calc(65px + var(--parcel-sheet-width) + 12px); }" in STYLES
-    assert ".map-basemap-popover { right: calc(100% + 24px + var(--parcel-sheet-width)); }" in STYLES
+    assert ":is(.map-basemap-popover, .map-more-popover) { --basemap-popover-gap: calc(24px + var(--parcel-sheet-width)); }" in STYLES
     # M1: unloaded sections show a placeholder rather than a bare heading.
     assert '.parcel-section[data-state="idle"] .parcel-section-body::before' in STYLES
     # L1: coarse pointers get 40-44 px targets.

@@ -112,3 +112,77 @@ def test_shortlist_toggle_opens_and_closes_the_panel(server, browser):
     assert not page.locator("#parcelShortlistCard").is_visible()
     assert page_errors == []
     page.close()
+
+
+# Share of an element's area where a click would really reach it. Playwright's
+# is_visible() ignores clipping and overlap, so it passed while the basemap
+# picker was cut off by its scrolling toolbar.
+REACHABLE = """(el) => {
+  const box = el.getBoundingClientRect();
+  let hits = 0, total = 0;
+  for (let x = 3; x < box.width; x += 5) for (let y = 3; y < box.height; y += 5) {
+    total += 1;
+    const top = document.elementFromPoint(box.x + x, box.y + y);
+    if (top && el.contains(top)) hits += 1;
+  }
+  return total ? hits / total : 0;
+}"""
+
+
+@pytest.mark.parametrize("width,height", [(1920, 903), (1366, 623), (500, 673), (390, 844)])
+def test_basemap_picker_and_zoom_controls_are_reachable(server, browser, width, height):
+    page = browser.new_page(viewport={"width": width, "height": height}, locale="en-US")
+    page.goto(f"{server}/map", wait_until="load")
+    page.wait_for_timeout(1500)
+    if "could not be initialised" in page.inner_text("body").lower():
+        pytest.skip("map libraries could not be loaded from their CDNs (offline?)")
+    if page.locator("#mapWelcomeSkip").is_visible():
+        page.click("#mapWelcomeSkip")
+    for name in ("fullscreen", "zoom-in", "zoom-out", "compass"):
+        share = page.locator(f".maplibregl-ctrl-{name}").evaluate(REACHABLE)
+        assert share > 0.9, f"{name} is {share:.0%} reachable at {width}x{height}"
+    page.click("#basemapToggle")
+    share = page.locator("#mapBasemapPopover").evaluate(REACHABLE)
+    assert share > 0.9, f"basemap picker is {share:.0%} reachable at {width}x{height}"
+    page.keyboard.press("Escape")
+    if height != 673:  # that short, narrow window still needs a small scroll
+        for button in ("tableToggle", "sisterBatchToggle", "mapMoreToggle"):
+            share = page.locator(f"#{button}").evaluate(REACHABLE)
+            assert share > 0.9, f"{button} is {share:.0%} reachable at {width}x{height}"
+    page.click("#mapMoreToggle")
+    share = page.locator("#mapMorePopover").evaluate(REACHABLE)
+    assert share > 0.9, f"More menu is {share:.0%} reachable at {width}x{height}"
+    page.close()
+
+
+def test_more_menu_runs_its_tools_and_manages_focus(server, browser):
+    page = browser.new_page(viewport={"width": 1366, "height": 623}, locale="it-IT")
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(f"{server}/map", wait_until="load")
+    page.wait_for_timeout(1500)
+    if page.locator("#mapWelcomeSkip").is_visible():
+        page.click("#mapWelcomeSkip")
+    menu, focused = page.locator("#mapMorePopover"), "document.activeElement.id"
+
+    page.click("#mapMoreToggle")
+    assert "Mostra le coordinate del cursore" in menu.inner_text()
+    page.click("#mapCoordinatesToggle")
+    assert page.locator("#mapCoordinatesToggle").get_attribute("aria-pressed") == "true"
+    assert not menu.is_visible()
+    assert page.evaluate(focused) == "mapMoreToggle"
+
+    page.click("#mapMoreToggle")
+    page.keyboard.press("Escape")
+    assert not menu.is_visible()
+    page.click("#mapMoreToggle")
+    page.click("#basemapToggle")
+    assert not menu.is_visible() and page.locator("#mapBasemapPopover").is_visible()
+
+    page.click("#mapMoreToggle")
+    page.click("#mapGuideButton")
+    assert page.locator("#mapWelcomeDialog").is_visible()
+    page.click("#mapWelcomeSkip")
+    assert page.evaluate(focused) == "mapMoreToggle"
+    assert page_errors == []
+    page.close()

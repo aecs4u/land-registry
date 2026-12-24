@@ -197,6 +197,8 @@
     dialog.addEventListener('close', () => {
       markSeen();
       dialog.classList.remove('is-mobile-sheet');
+      // The guide button sits in the More menu, which has closed by now.
+      if (returnFocusTo?.closest('#mapMorePopover')) returnFocusTo = $('mapMoreToggle');
       if (returnFocusTo && document.contains(returnFocusTo)) returnFocusTo.focus({ preventScroll: true });
     });
 
@@ -8099,6 +8101,42 @@
     $('basemapToggle')?.setAttribute('aria-expanded', String(open));
   }
 
+  function setMoreMenuOpen(open) {
+    const popover = $('mapMorePopover');
+    if (popover) popover.hidden = !open;
+    $('mapMoreToggle')?.setAttribute('aria-expanded', String(open));
+  }
+
+  function bindMoreMenu() {
+    const toggle = $('mapMoreToggle');
+    const popover = $('mapMorePopover');
+    if (!toggle || !popover) return;
+    let openedAt = 0;
+    toggle.addEventListener('click', () => {
+      openedAt = toggle.getBoundingClientRect().top;
+      setMoreMenuOpen(popover.hidden);
+    });
+    popover.addEventListener('click', (event) => {
+      if (!event.target.closest('.map-more-item')) return;
+      setMoreMenuOpen(false);
+      // Keep keyboard focus on the toolbar unless the tool opened a dialog.
+      if (!document.querySelector('dialog[open]')) toggle.focus();
+    });
+    document.addEventListener('click', (event) => {
+      if (!popover.hidden && !event.target.closest('.map-more-control')) setMoreMenuOpen(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || popover.hidden) return;
+      setMoreMenuOpen(false);
+      toggle.focus();
+    });
+    // The menu is fixed in place, so close it once its button moves away. The
+    // scroll event of bringing the button into view can arrive after the click.
+    toggle.closest('.map-utility-stack')?.addEventListener('scroll', () => {
+      if (Math.abs(toggle.getBoundingClientRect().top - openedAt) > 4) setMoreMenuOpen(false);
+    }, { passive: true });
+  }
+
   // Keep the workspace closed until requested at every breakpoint. On mobile
   // it opens as a bottom sheet; on wider screens it opens below its toggle.
   function setShortlistOpen(open) {
@@ -8448,6 +8486,7 @@
       if (empty) empty.hidden = shown > 0;
     });
     $('layersCloseButton').addEventListener('click', () => { $('mapLayersCard').hidden = true; $('layersToggle').setAttribute('aria-expanded', 'false'); });
+    bindMoreMenu();
     const basemapToggle = $('basemapToggle');
     const basemapPopover = $('mapBasemapPopover');
     basemapToggle.addEventListener('click', () => {

@@ -59,17 +59,27 @@
 .map-search-recent-remove { flex: 0 0 auto; font-size: 18px; line-height: 1; min-height: 44px; min-width: 44px; }
 .map-search-recent-clear:hover, .map-search-recent-clear:focus-visible, .map-search-recent-remove:hover, .map-search-recent-remove:focus-visible { background: var(--direct-map-accent-soft); color: var(--direct-map-accent); }
 .map-search-result small { display: block; color: var(--direct-map-muted); margin-top: 2px; }
-.map-utility-stack { position: absolute; right: 15px; top: 18px; bottom: 132px; max-height: calc(100% - 150px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; z-index: 8; display: grid; align-content: start; gap: 7px; }
+/* `bottom` keeps the stack above MapLibre's fullscreen and zoom buttons; when it
+   does not fit, it scrolls. The gutter stops the scrollbar moving the buttons. */
+.map-utility-stack { position: absolute; right: 5px; top: 18px; bottom: 246px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; z-index: 8; display: grid; align-content: start; gap: 4px; }
 .map-round-button { width: 44px; min-width: 44px; height: 44px; font-size: 18px; }
 .map-basemap-control { position: relative; }
-.map-basemap-popover { position: absolute; top: 0; right: calc(100% + 8px); z-index: 1; width: 270px; padding: 12px; border: 1px solid var(--direct-map-border); border-radius: 9px; background: var(--direct-map-panel); box-shadow: var(--direct-map-shadow); }
-.map-basemap-popover[hidden] { display: none; }
+/* Fixed, because the scrolling stack would clip an absolutely positioned popover.
+   With no offsets it starts just below the toggle; the transform puts it beside it. */
+.map-basemap-popover { --basemap-popover-gap: 8px; position: fixed; transform: translate(calc(-100% - var(--basemap-popover-gap)), -44px); z-index: 1; width: 270px; padding: 12px; border: 1px solid var(--direct-map-border); border-radius: 9px; background: var(--direct-map-panel); box-shadow: var(--direct-map-shadow); }
+.map-basemap-popover[hidden], .map-more-popover[hidden] { display: none; }
+/* Same technique, centred on its toggle because it sits low in the stack. */
+.map-more-popover { --basemap-popover-gap: 8px; position: fixed; transform: translate(calc(-100% - var(--basemap-popover-gap)), calc(-50% - 22px)); z-index: 1; width: 250px; max-height: calc(100vh - 120px); overflow-y: auto; padding: 6px; border: 1px solid var(--direct-map-border); border-radius: 9px; background: var(--direct-map-panel); box-shadow: var(--direct-map-shadow); }
+.map-more-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 14px; text-align: left; }
+.map-more-item > :first-child { flex: 0 0 20px; text-align: center; }
+.map-more-item:hover { background: var(--direct-map-accent-soft); color: var(--direct-map-accent); }
+.map-more-item[aria-pressed="true"] { color: var(--direct-map-accent); font-weight: 650; }
+.map-more-item[aria-pressed="true"]::after { content: "✓"; margin-left: auto; }
 .map-basemap-popover .layer-section-title { margin-bottom: 7px; }
 .map-basemap-select { display: block; width: 100%; min-height: 44px; margin: 0 0 9px; padding: 6px 8px; border: 1px solid var(--direct-map-border); border-radius: 6px; background: var(--direct-map-panel); color: var(--direct-map-text); font: inherit; }
 .map-basemap-select:focus-visible { outline: 3px solid var(--direct-map-accent-ring); outline-offset: 2px; }
 .map-basemap-popover .basemap-hint { margin: 0 0 9px; }
 .map-basemap-popover .map-provider-disclosure { margin: 0; }
-@media (max-width: 760px) { .map-basemap-popover { top: calc(100% + 7px); right: 0; } }
 .map-welcome-dialog { width: min(560px, calc(100vw - 32px)); max-height: min(620px, calc(100vh - 32px)); overflow: auto; padding: 0; border: 1px solid var(--direct-map-border); border-radius: 12px; background: var(--direct-map-panel); color: var(--direct-map-text); box-shadow: var(--direct-map-shadow); }
 .map-welcome-dialog::backdrop { background: rgb(11 18 32 / 56%); backdrop-filter: blur(2px); }
 .map-welcome-content { display: grid; gap: 14px; padding: 22px; }
@@ -338,7 +348,7 @@
 @keyframes map-task-progress-slide { from { transform: translateX(-110%); } to { transform: translateX(300%); } }
 @media (prefers-reduced-motion: reduce) { .map-task-progress-fill { transition: none; } .map-task-progress-track.is-indeterminate .map-task-progress-fill { animation: none; width: 100%; opacity: .5; } }
 @media (max-width: 700px) { .map-task-progress { left: 12px; right: 60px; bottom: calc(52vh + 22px); width: auto; transform: none; } }
-.map-source-banner { position: absolute; z-index: 8; top: calc(var(--map-search-bottom, 108px) + 12px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100% - 24px)); padding: 8px 12px; border: 1px solid #fda29b; border-radius: 8px; background: #fef3f2; color: #7a271a; font-size: 13px; box-shadow: var(--direct-map-shadow); }
+.map-source-banner { position: absolute; z-index: 7; top: calc(var(--map-search-bottom, 108px) + 12px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100% - 24px)); padding: 8px 12px; border: 1px solid #fda29b; border-radius: 8px; background: #fef3f2; color: #7a271a; font-size: 13px; box-shadow: var(--direct-map-shadow); }
 .map-source-banner[hidden] { display: none; }
 .map-source-banner .secondary-action { flex: none; min-width: 44px; min-height: 44px; border-color: currentColor; color: inherit; }
 [data-bs-theme="dark"] .map-source-banner { border-color: #7a271a; background: #3a1411; color: #fecdca; }
@@ -422,8 +432,8 @@ body.direct-map-page > .direct-map-shell { height: 100vh; flex: 0 0 100vh; }
   /* right: 60px clears the utility stack (right 15px + 38px wide, down to
      ~340px), which the toggle and open panel used to cover. */
   .map-layers-card { top: 268px; right: 60px; width: calc(100% - 72px); max-height: calc(100% - 288px); }
-  .map-basemap-popover { width: min(270px, calc(100vw - 78px)); max-height: calc(100vh - 410px); overflow: auto; }
-  .map-utility-stack { top: 12px; right: 12px; bottom: 170px; max-height: none; }
+  .map-basemap-popover { width: min(270px, calc(100vw - 78px)); max-height: calc(100vh - 120px); overflow: auto; }
+  .map-utility-stack { top: 12px; right: 12px; bottom: 342px; scrollbar-gutter: auto; }
   .maplibregl-ctrl-bottom-right { right: 12px; bottom: 96px; }
   .map-mobile-action-bar { display: flex; position: absolute; left: 12px; right: 60px; bottom: 56px; z-index: 5; gap: 8px; align-items: center; }
   .map-mobile-action-bar .layers-toggle, .map-mobile-action-bar .shortlist-toggle { position: static; display: inline-flex; align-items: center; gap: 6px; box-shadow: var(--direct-map-shadow); }
@@ -910,7 +920,7 @@ body.direct-map-page > .direct-map-shell { height: 100vh; flex: 0 0 100vh; }
 @media (min-width: 1025px) {
   .direct-map-shell:has(.parcel-sheet:not([hidden])) .parcel-detail-card.parcel-sheet { bottom: var(--map-attribution-clearance); }
   .direct-map-shell:has(.parcel-sheet:not([hidden])) .map-table-card { right: calc(65px + var(--parcel-sheet-width) + 12px); }
-  .direct-map-shell:has(.parcel-sheet:not([hidden])) .map-basemap-popover { right: calc(100% + 24px + var(--parcel-sheet-width)); }
+  .direct-map-shell:has(.parcel-sheet:not([hidden])) :is(.map-basemap-popover, .map-more-popover) { --basemap-popover-gap: calc(24px + var(--parcel-sheet-width)); }
 }
 
 /* Keep attribute-table controls compact while preserving full 44 px targets. */
