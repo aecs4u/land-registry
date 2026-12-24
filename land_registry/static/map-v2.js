@@ -8093,6 +8093,12 @@
     }
   }
 
+  function setBasemapPickerOpen(open) {
+    const popover = $('mapBasemapPopover');
+    if (popover) popover.hidden = !open;
+    $('basemapToggle')?.setAttribute('aria-expanded', String(open));
+  }
+
   // Keep the workspace closed until requested at every breakpoint. On mobile
   // it opens as a bottom sheet; on wider screens it opens below its toggle.
   function setShortlistOpen(open) {
@@ -8444,10 +8450,6 @@
     $('layersCloseButton').addEventListener('click', () => { $('mapLayersCard').hidden = true; $('layersToggle').setAttribute('aria-expanded', 'false'); });
     const basemapToggle = $('basemapToggle');
     const basemapPopover = $('mapBasemapPopover');
-    const setBasemapPickerOpen = (open) => {
-      basemapPopover.hidden = !open;
-      basemapToggle.setAttribute('aria-expanded', String(open));
-    };
     basemapToggle.addEventListener('click', () => {
       const open = basemapPopover.hidden;
       if (open) {

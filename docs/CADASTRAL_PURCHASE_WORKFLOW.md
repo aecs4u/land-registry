@@ -53,7 +53,7 @@ records fetched through the authenticated detail endpoint.
 
 ## Configuration and external integration
 
-Set `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET` and an HTTPS
+Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and an HTTPS
 `CADASTRAL_PURCHASE_PUBLIC_BASE_URL`. Register the Stripe webhook at:
 
 ```

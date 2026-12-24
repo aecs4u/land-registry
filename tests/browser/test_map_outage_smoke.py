@@ -90,3 +90,25 @@ def test_map_backs_off_and_reports_outage(server, browser):
     assert banner.is_visible(), "the outage must be visible to the user"
     assert "unavailable" in banner.inner_text().lower()
     page.close()
+
+
+def test_shortlist_toggle_opens_and_closes_the_panel(server, browser):
+    """The toggle once threw a ReferenceError, leaving the panel unreachable."""
+    page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(f"{server}/map", wait_until="load")
+    page.wait_for_timeout(1500)
+    if "could not be initialised" in page.inner_text("body").lower():
+        pytest.skip("map libraries could not be loaded from their CDNs (offline?)")
+    if page.locator("#mapWelcomeSkip").is_visible():
+        page.click("#mapWelcomeSkip")
+    page.click("#basemapToggle")
+    assert page.locator("#mapBasemapPopover").is_visible()
+    page.click("#shortlistToggleTheme")
+    assert page.locator("#parcelShortlistCard").is_visible()
+    assert not page.locator("#mapBasemapPopover").is_visible()
+    page.click("#shortlistToggleTheme")
+    assert not page.locator("#parcelShortlistCard").is_visible()
+    assert page_errors == []
+    page.close()

@@ -43,6 +43,14 @@ COPY . .
 # Install the project itself
 RUN . /app/.venv/bin/activate && uv sync --frozen --no-dev
 
+# Cloud Run secret bundle: install a startup hook that expands AECS4U_SECRETS_JSON (one
+# Secret Manager secret, a JSON object) into environment variables in every Python
+# process. Vendored from aecs4u-github architecture/configuration/secrets-bundle.
+COPY deploy/secrets-bundle/aecs4u_secrets_bundle.py deploy/secrets-bundle/aecs4u_secrets_bundle.pth /tmp/aecs4u-secrets-bundle/
+RUN /app/.venv/bin/python -c "import shutil, sysconfig; d = sysconfig.get_paths()['purelib']; [shutil.move('/tmp/aecs4u-secrets-bundle/' + f, d) for f in ('aecs4u_secrets_bundle.py', 'aecs4u_secrets_bundle.pth')]" \
+    && rmdir /tmp/aecs4u-secrets-bundle \
+    && /app/.venv/bin/python -c "import aecs4u_secrets_bundle"
+
 # Ensure static files and templates are properly accessible
 RUN mkdir -p /app/land_registry/static /app/land_registry/templates /app/data
 

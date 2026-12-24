@@ -22,11 +22,18 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from sqlalchemy import DateTime
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from aecs4u_auth import SQLModelUserStorage, verify_password
+from aecs4u_auth import (
+    SQLModelUserStorage, audit_login, audit_logout, authenticate_credentials,
+    create_local_access_token, get_auth_config, set_local_session, verify_password,
+)
+from aecs4u_auth.redirects import sanitize_next_url
+from aecs4u_auth.routers.local import clear_local_session
+from fastapi import APIRouter, HTTPException, Request
 from aecs4u_auth.api_keys import ApiKeyTable
 from aecs4u_auth.users.models import User
 
 logger = logging.getLogger(__name__)
+router = APIRouter(tags=["authentication"])
 
 _TIMESTAMP_COLUMNS = (
     "created_at",
@@ -231,3 +238,48 @@ async def verify_local_password(username: str, password: str) -> User | None:
     if user and user.hashed_password and verify_password(password, user.hashed_password):
         return user
     return None
+
+
+@router.post("/auth/login")
+async def local_login(request: Request) -> dict[str, Any]:
+    """Authenticate local accounts on Land Registry's own route contract."""
+    if "application/json" in request.headers.get("content-type", "").lower():
+        payload = await request.json()
+    else:
+        payload = dict(await request.form())
+    identifier = str(payload.get("username") or payload.get("email") or "").strip()
+    password = str(payload.get("password") or "")
+    if not identifier or not password:
+        raise HTTPException(status_code=422, detail="Email and password are required")
+    user = await authenticate_credentials(
+        identifier, password, credential_authenticator=verify_local_password,
+        audit_method="local_password", request=request,
+    )
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    config = get_auth_config()
+    role = getattr(user, "role", "user")
+    token = create_local_access_token(
+        subject=getattr(user, "id", identifier),
+        role=getattr(role, "value", str(role)),
+        expire_minutes=config.access_token_expire_minutes,
+    )
+    set_local_session(request, user)
+    await audit_login(
+        success=True, user_id=str(getattr(user, "id", "")) or None,
+        email=getattr(user, "email", None), username=identifier,
+        method="local_password", request=request,
+    )
+    return {
+        "access_token": token, "token_type": "bearer",
+        "expires_in": config.access_token_expire_minutes * 60,
+        "redirect_url": sanitize_next_url(payload.get("next"), "/"),
+    }
+
+
+@router.post("/auth/logout")
+async def local_logout(request: Request) -> dict[str, Any]:
+    user_id = request.session.get("user_id") if "session" in request.scope else None
+    clear_local_session(request)
+    await audit_logout(user_id=str(user_id) if user_id else None, request=request)
+    return {"success": True, "redirect_url": "/auth/login"}

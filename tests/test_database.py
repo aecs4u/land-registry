@@ -478,6 +478,27 @@ class TestInitDatabase:
         assert "saved_maps" in call_text
         assert "cadastral_queries" in call_text
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("canonical_table", [None, "canonical_documents"])
+    @patch("land_registry.database.get_async_db")
+    async def test_missing_canonical_documents_only_skips_archive(
+        self, mock_get_async_db, canonical_table
+    ):
+        """A missing canonical table must not abort the remaining tables."""
+        from land_registry.database import init_database
+
+        mock_db = AsyncMock()
+        mock_db.fetchval.return_value = canonical_table
+        mock_get_async_db.return_value = mock_db
+
+        await init_database()
+
+        call_text = " ".join(str(call) for call in mock_db.execute.call_args_list)
+        assert ("parcel_document_archives" in call_text) is (canonical_table is not None)
+        assert "parcel_hazard_alert_events" in call_text
+        assert "worldpop_api_request_slots" in call_text
+        assert "idx_cadastral_queries_user_id" in call_text
+
 
 class TestCloseDatabase:
     """Test database cleanup."""

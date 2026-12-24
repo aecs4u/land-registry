@@ -4659,6 +4659,89 @@ class _PostgresStatsSource(_PostgresPoiSource):
         return True
 
 
+def _external_postgres_dsn(
+    *names: str,
+    sibling_env: Optional[tuple[Path, str]] = None,
+) -> Optional[str]:
+    """Read a separately configured read-only PostgreSQL source.
+
+    These databases are not part of ``aecs4u-stats`` and must never be
+    confused with the application's ``DATABASE_URL``.  Supporting the
+    producer projects' existing names makes deployment configuration simple,
+    while the AECS4U-prefixed names are the recommended land-registry names.
+    """
+    for name in names:
+        value = os.getenv(name, "").strip()
+        if value.startswith(("postgres://", "postgresql://", "postgresql+")):
+            return value
+    # Local checkouts keep the source-specific credentials in their own
+    # repository .env files. Read only the explicitly named source variable;
+    # in particular, never import a sibling DATABASE_URL into this process.
+    if sibling_env:
+        path, name = sibling_env
+        try:
+            from dotenv import dotenv_values
+
+            value = str(dotenv_values(path).get(name) or "").strip()
+            if value.startswith(("postgres://", "postgresql://", "postgresql+")):
+                return value
+        except (OSError, TypeError, ValueError):
+            pass
+    return None
+
+
+def _external_postgres_lookup_isolated(
+    source_name: str,
+    dsn: str,
+    national_reference: str,
+    municipality: Optional[Dict[str, Any]],
+    timeout: float = 12,
+) -> Dict[str, Any]:
+    """Query an external PostgreSQL source outside the API process.
+
+    ``psycopg2-binary`` contains native libpq code.  A malformed/incompatible
+    native client can terminate the interpreter with SIGSEGV, which cannot be
+    caught by Python's exception handling or by ``asyncio.wait_for``.  The
+    external OpenData/PVP databases are optional, so process isolation is the
+    appropriate failure boundary: a crashed worker becomes an unavailable
+    source while the map/API remains alive.
+    """
+    request = json.dumps({
+        "source": source_name,
+        "dsn": dsn,
+        "national_reference": national_reference,
+        "municipality": municipality,
+    })
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-m", "land_registry.external_postgres_worker"],
+            input=request,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=os.environ.copy(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("External %s PostgreSQL worker failed: %s", source_name, exc)
+        return _external_unavailable(f"{source_name} PostgreSQL")
+
+    if completed.returncode != 0:
+        logger.warning(
+            "External %s PostgreSQL worker exited with code %s%s",
+            source_name,
+            completed.returncode,
+            " (native crash)" if completed.returncode < 0 else "",
+        )
+        return _external_unavailable(f"{source_name} PostgreSQL")
+    try:
+        result = json.loads(completed.stdout)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        logger.warning("External %s PostgreSQL worker returned invalid JSON", source_name)
+        return _external_unavailable(f"{source_name} PostgreSQL")
+    return result if isinstance(result, dict) else _external_unavailable(f"{source_name} PostgreSQL")
+
+
 class _ExternalPostgresSource(_PostgresPoiSource):
     """Small read-only PostgreSQL adapter for an external sibling service."""
 

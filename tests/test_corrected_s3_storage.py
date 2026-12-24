@@ -7,6 +7,7 @@ import json
 from unittest.mock import patch, MagicMock
 import boto3
 from botocore.exceptions import ClientError, NoCredentialsError
+from botocore import UNSIGNED
 from moto import mock_aws
 
 from land_registry.s3_storage import S3Storage, S3Settings
@@ -301,12 +302,27 @@ class TestCorrectedS3Storage:
         settings = S3Settings(bucket_name="test-bucket")
         storage = S3Storage(settings)
 
-        # s3_storage.py imports boto3 at module level; patch the right name
-        with patch('boto3.client') as mock_boto3:
+        # Without ambient credentials the anonymous boto3.client path is used,
+        # whatever the machine running the test has configured.
+        with patch('boto3.Session') as mock_session, patch('boto3.client') as mock_boto3:
+            mock_session.return_value.get_credentials.return_value = None
             mock_boto3.side_effect = NoCredentialsError()
 
             with pytest.raises(NoCredentialsError):
                 _ = storage.client
+
+    def test_client_uses_the_default_credential_chain(self, monkeypatch):
+        """Role or environment credentials must yield a signed S3 client."""
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+        settings = S3Settings(bucket_name="test-bucket", region="eu-west-3")
+        with patch.object(S3Settings, "aws_access_key_id", None), patch.object(
+            S3Settings, "aws_secret_access_key", None
+        ):
+            client = S3Storage(settings).client
+
+        assert client.meta.service_model.service_name == "s3"
+        assert client.meta.config.signature_version != UNSIGNED
 
 
 class TestCorrectedS3Integration:

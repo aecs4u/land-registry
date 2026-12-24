@@ -34,7 +34,7 @@ if _AUTH_AVAILABLE:
         router = _auth_router
     except ImportError:
         logger.warning(
-            "aecs4u-auth installed, but aecs4u_auth.routers.auth is missing; "
+            "aecs4u-auth installed, but aecs4u_auth.demo.routers.auth is missing; "
             "auth API endpoints at /auth are disabled."
         )
 

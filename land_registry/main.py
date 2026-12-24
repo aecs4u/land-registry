@@ -111,21 +111,6 @@ if _AUTH_AVAILABLE:
         _csp_directives.append("upgrade-insecure-requests")
     SecurityHeadersMiddleware.DEFAULT_CSP = "; ".join(_csp_directives)
     try:
-        # Newer aecs4u-auth versions re-export this factory at package level;
-        # older compatible versions keep it in the local router module.
-        from aecs4u_auth import create_local_auth_router
-    except ImportError:
-        try:
-            from aecs4u_auth.routers.local import create_local_auth_router
-        except ImportError:
-            # Some older installations have Clerk support but no local-auth
-            # router. Keep the public app routes available; local sign-in is
-            # unavailable until the declared aecs4u-auth dependency is synced.
-            from fastapi import APIRouter
-
-            def create_local_auth_router(*, prefix="/auth"):
-                return APIRouter()
-    try:
         from land_registry import local_auth
         _LOCAL_AUTH_AVAILABLE = True
     except (ImportError, AttributeError):
@@ -582,6 +567,19 @@ app = FastAPI(
     },
 )
 
+_PUBLIC_ROBOTS_PATHS = {
+    "/landing", "/privacy", "/terms", "/help", "/contact", "/data-sources",
+    "/.well-known/security.txt", "/manifest.json",
+}
+
+
+@app.middleware("http")
+async def noindex_non_public_responses(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.rstrip("/") not in _PUBLIC_ROBOTS_PATHS:
+        response.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+    return response
+
 # If the shared assistant distribution or MCP host configuration is unavailable,
 # keep the web app running and leave the MCP mount absent. Other UI/API routes do
 # not depend on MCP startup.
@@ -972,7 +970,7 @@ if _AUTH_AVAILABLE:
     setup_auth(
         app,
         config=AuthConfig(**_auth_config_kwargs),
-        include_routes=True,
+        include_oidc_routes=True,
         mount_static=True,
         setup_exception_handlers=True,
         security_headers_csp_extend={
@@ -1068,7 +1066,7 @@ if _AUTH_AVAILABLE:
     # POST /auth/login + /auth/logout for local (non-Clerk) accounts — the
     # theme's login form falls back to these when Clerk isn't shown, and
     # they back AUTH_MODE=clerk_and_local's local-session path.
-    app.include_router(create_local_auth_router(prefix="/auth"), tags=["auth"])
+    app.include_router(local_auth.router, tags=["auth"])
 
 # Include the API router with /api/v1 prefix
 app.include_router(api_router, prefix="/api/v1")

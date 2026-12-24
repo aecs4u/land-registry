@@ -177,7 +177,7 @@ class S3Storage:
             else:
                 session = boto3.Session()
                 if session.get_credentials() is not None:
-                    self._client = session.client("s3", **client_kwargs)
+                    self._client = session.client(**client_kwargs)
                 else:
                     # Preserve support for publicly readable buckets where
                     # the runtime intentionally has no AWS credentials.
