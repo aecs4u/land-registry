@@ -11,8 +11,12 @@ on:
 
 jobs:
   deploy:
-    uses: aecs4u/aecs4u.github.io/.github/workflows/cloudrun-deploy.yml@main
+    uses: aecs4u/aecs4u.github.io/.github/workflows/cloudrun-deploy.yml@c882737e095a5a42ad58f1b0819b35324d2f7182
     permissions:
       contents: read
       id-token: write
-    secrets: inherit
+    secrets:
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
