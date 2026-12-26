@@ -56,7 +56,9 @@ def load_environment() -> str:
 
     if selected == "production" and "DATABASE_URL" not in process_values:
         if not profile.values.get("DATABASE_URL"):
-            production_dsn = profile.values.get("LAND_REGISTRY_POSTGRES_DSN_PROD")
+            production_dsn = profile.values.get("LAND_REGISTRY_POSTGRES_DSN") or profile.values.get(
+                "LAND_REGISTRY_POSTGRES_DSN_PROD"
+            )
             if production_dsn:
                 os.environ["DATABASE_URL"] = production_dsn
 
@@ -65,6 +67,7 @@ def load_environment() -> str:
         production_profile = _load_profile(environ={"ENVIRONMENT": "production"})
         production_database_url = (
             production_profile.values.get("DATABASE_URL")
+            or production_profile.values.get("LAND_REGISTRY_POSTGRES_DSN")
             or production_profile.values.get("LAND_REGISTRY_POSTGRES_DSN_PROD")
         )
         if production_database_url:
