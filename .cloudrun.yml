@@ -23,22 +23,16 @@ env:
   LAND_REGISTRY_PUBLIC_BASE_URL: https://landregistry.aecs4u.com
   STATS_POSTGRES_ENABLE: "1"
   LAND_REGISTRY_FIRMS_ALERT_RADIUS_KM: "25"
+  CLERK_PUBLISHABLE_KEY: "pk_test_Y2hhbXBpb24tbXVsbGV0LTc2LmNsZXJrLmFjY291bnRzLmRldiQ"
+  CLERK_JWKS_URL: "https://champion-mullet-76.clerk.accounts.dev/.well-known/jwks.json"
+  # One name per database in the bundle; the app still reads the old variable.
+  AECS4U_BUNDLE_ALIASES: "DATABASE_URL=LAND_REGISTRY_POSTGRES_DSN"
 
 # ENV_NAME: Secret Manager secret (latest version).
 secrets:
-  SECRET_KEY: LAND_REGISTRY_SECRET_KEY
-  SESSION_SECRET_KEY: LAND_REGISTRY_SESSION_SECRET_KEY
-  DATABASE_URL: LAND_REGISTRY_DATABASE_URL
-  CLERK_PUBLISHABLE_KEY: LAND_REGISTRY_CLERK_PUBLISHABLE_KEY
-  CLERK_SECRET_KEY: LAND_REGISTRY_CLERK_SECRET_KEY
-  CLERK_JWKS_URL: LAND_REGISTRY_CLERK_JWKS_URL
-  LOGFIRE_TOKEN: LAND_REGISTRY_LOGFIRE_TOKEN
-  CADASTRAL_POSTGRES_DSN: LAND_REGISTRY_CADASTRAL_POSTGRES_DSN
-  FIRMS_MAP_KEY: LAND_REGISTRY_FIRMS_MAP_KEY
+  # The project bundle; see aecs4u-github architecture/configuration/secret-bundles.json.
+  AECS4U_SECRETS_JSON: AECS4U_LAND_REGISTRY_SECRETS_JSON:latest
 
-# The shared workflow invokes this idempotent provisioning hook after the
-# Cloud Run service passes its health check. It deploys the alert runner as a
-# separate Cloud Run Job and updates its hourly Cloud Scheduler trigger.
 scheduler:
   # Q7 policy is approved, and the runner now includes bounded archive and
   # resolved-alert cleanup. Keep the trigger dormant until the configured
@@ -74,3 +68,7 @@ retention:
   resolved_alert_days: 90
   deleted_backup_max_days: 30
   backup_restore_verified: false
+
+# Public values (browser-visible keys), not secrets.
+lint:
+  allow_env: [CLERK_PUBLISHABLE_KEY]
